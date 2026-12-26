@@ -8,6 +8,7 @@ import Soup from 'gi://Soup';
 import * as stc from '../../../core/tray/syncthing_client.js';
 import { disconnect_signal, launch_uri_async, populate_syncthing_menu } from '../../tray/menu_builder.js';
 import { ServiceButton, systemd_unit_action_async } from './service_base.js';
+import { WrappedIndicator } from './systemd_caffeine.js';
 const DECODER = new TextDecoder('utf-8');
 function read_text_async(path, cancel) {
     return new Promise((resolve) => Gio.File.new_for_path(path).load_contents_async(cancel, (file, res) => {
@@ -20,13 +21,13 @@ function read_text_async(path, cancel) {
         }
     }));
 }
-export class SyncthingIndicator {
+export class SyncthingIndicator extends WrappedIndicator {
     constructor(settings, extension, extras = {}) {
-        this._settings = settings;
-        this._extension = extension;
+        super(settings, extension);
         this._session = this._config = this._prev_total_bytes = null;
-        this._spinning = this._paused = false;
-        this._destroyed = false;
+        this._spinning = this._want_spin = this._paused = false;
+        this._poll_gen = 0;
+        this._icon_sigs = [];
         this._btn = new ServiceButton(settings, extension, {
             drawer_key: 'syncthing',
             area_id: 'tray-syncthing',
@@ -37,51 +38,64 @@ export class SyncthingIndicator {
             is_enabled: (s) => s.show_syncthing_indicator(),
             on_init: () => {
                 this._session = new Soup.Session({ timeout: 5 });
+                const icon = this._btn.icon_actor;
+                if (icon) {
+                    this._icon_sigs = [
+                        [icon, icon.connect('notify::mapped', () => this._update_spin_transition())],
+                        [icon, icon.connect('notify::visible', () => this._update_spin_transition())],
+                    ];
+                }
                 this._load_config_and_poll();
             },
             on_teardown: () => {
+                this._poll_gen += 1;
+                for (const [obj, sid] of this._icon_sigs) disconnect_signal(obj, sid);
+                this._icon_sigs = [];
                 this._stop_spin_now();
                 this._session?.abort();
                 this._session = this._config = null;
             },
+            on_visibility_changed: (vis) => {
+                this._update_spin_transition();
+                if (vis) this._poll_now();
+            },
             on_middle_click: () => (this._config?.base_url ? launch_uri_async(this._config.base_url, this._btn.cancel) : null),
-            on_menu_open: (menu) => this._rebuild_menu(menu),
+            on_menu_open: (menu, opened) => {
+                this._rebuild_menu(menu);
+                if (opened) this._poll_now();
+            },
         }, extras);
     }
-    get active() { return this._btn.active; }
-    get container() { return this._btn.container; }
-    get button_actor() { return this._btn.button_actor; }
-    get_drawer_key() { return this._btn.get_drawer_key(); }
-    sync_icon_size() { this._btn.sync_icon_size(); }
-    get_drawer_item() { return this._btn.get_drawer_item(); }
-    sync_enabled() { this._btn.sync_enabled(); }
-    sync_visibility(animate = false) { this._btn.sync_visibility(animate); }
-    apply_visual_style() { this._btn.apply_visual_style(); }
+    _poll_now() {
+        const cancel = this._btn.cancel;
+        if (!cancel || cancel.is_cancelled() || this._destroyed || !this._btn.active) return;
+        if (!this._config || this._btn.summary.state === 'offline') this._load_config_and_poll();
+        else this._poll_rest(cancel);
+    }
     _schedule_poll(delay_ms) {
-        this._btn.schedule_poll(delay_ms, (cancel) => {
-            if (!this._config || this._btn.summary.state === 'offline') this._load_config_and_poll();
-            else this._poll_rest(cancel);
-        });
+        this._btn.schedule_poll(delay_ms, () => this._poll_now());
     }
     async _load_config_and_poll() {
         const cancel = this._btn.cancel;
         if (!cancel || cancel.is_cancelled() || this._destroyed || !this._btn.active) return;
+        this._btn.cancel_poll();
+        const gen = (this._poll_gen += 1);
         let text = null;
         for (const base of [GLib.get_user_state_dir(), GLib.get_user_config_dir()]) {
             text = await read_text_async(GLib.build_filenamev([base, 'syncthing', 'config.xml']), cancel);
-            if (text || cancel.is_cancelled() || this._destroyed) break;
+            if (text || gen !== this._poll_gen || cancel.is_cancelled() || this._destroyed) break;
         }
-        if (cancel.is_cancelled() || this._destroyed || !this._btn.active) return;
+        if (gen !== this._poll_gen || cancel.is_cancelled() || this._destroyed || !this._btn.active) return;
         const cfg = stc.parse_syncthing_config(text);
         if (!cfg || !cfg.enabled) {
             this._stop_spin_now();
             this._config = null;
             this._btn.set_summary(stc.summarize_syncthing_state(false, null, null, []));
-            this._schedule_poll(30000);
+            this._schedule_poll(this._btn.is_hidden ? 60000 : 30000);
             return;
         }
         this._config = cfg;
-        await this._poll_rest(cancel);
+        await this._poll_rest(cancel, gen);
     }
     _soup_json(method, path, cancel) {
         return new Promise((resolve) => {
@@ -101,7 +115,7 @@ export class SyncthingIndicator {
                     const bytes = sess.send_and_read_finish(res);
                     const st = msg.get_status();
                     if (st < 200 || st >= 300 || !bytes) return resolve(null);
-                    return resolve(JSON.parse(DECODER.decode(bytes.get_data()) || '{}'));
+                    return resolve(JSON.parse((DECODER.decode(bytes.get_data()) || '').trim() || '{}'));
                 } catch (_err) {
                     return resolve(null);
                 }
@@ -109,8 +123,7 @@ export class SyncthingIndicator {
         });
     }
     _accept_cert(cert) {
-        // Loopback-only TLS, with trust-on-first-use pinning: the first certificate seen is
-        // pinned to GSettings; afterwards only a matching fingerprint is accepted.
+        if (this._destroyed || !this._settings) return false;
         try {
             const fp = GLib.compute_checksum_for_data(GLib.ChecksumType.SHA256, cert.certificate);
             const pinned = this._settings.syncthing_cert_pin();
@@ -124,7 +137,7 @@ export class SyncthingIndicator {
         }
     }
     _stop_spin_now() {
-        this._spinning = false;
+        this._spinning = this._want_spin = false;
         this._prev_total_bytes = null;
         const icon = this._btn?.icon_actor;
         if (!icon) return;
@@ -133,9 +146,14 @@ export class SyncthingIndicator {
         icon.rotation_angle_z = 0;
     }
     _sync_spin_animation(spinning) {
+        this._want_spin = Boolean(spinning);
+        this._update_spin_transition();
+    }
+    _update_spin_transition() {
         const icon = this._btn?.icon_actor;
         if (!icon || this._destroyed || !this._btn.active) return;
-        if (spinning) {
+        const can_spin = Boolean(this._want_spin && icon.mapped && icon.visible);
+        if (can_spin) {
             if (this._spinning) return;
             this._spinning = true;
             icon.pivot_point = new Graphene.Point({ x: 0.5, y: 0.5 });
@@ -155,7 +173,7 @@ export class SyncthingIndicator {
         const cur = ((icon.rotation_angle_z % 360) + 360) % 360;
         icon.remove_transition('tray-sync-spin');
         icon.remove_transition('tray-sync-settle');
-        if (!icon.mapped || cur < 1 || cur > 359) {
+        if (!icon.mapped || !icon.visible || cur < 1 || cur > 359) {
             icon.rotation_angle_z = 0;
             return;
         }
@@ -170,14 +188,16 @@ export class SyncthingIndicator {
         });
         icon.add_transition('tray-sync-settle', settle);
     }
-    async _poll_rest(cancel) {
+    async _poll_rest(cancel, prev_gen = null) {
         if (!cancel || cancel.is_cancelled() || this._destroyed || !this._btn.active || !this._config) return;
+        if (prev_gen === null) this._btn.cancel_poll();
+        const gen = prev_gen ?? (this._poll_gen += 1);
         const [conn, err, comp] = await Promise.all([
             this._soup_json('GET', '/rest/system/connections', cancel),
             this._soup_json('GET', '/rest/system/error', cancel),
             this._soup_json('GET', '/rest/db/completion', cancel),
         ]);
-        if (cancel.is_cancelled() || this._destroyed || !this._btn.active) return;
+        if (gen !== this._poll_gen || cancel.is_cancelled() || this._destroyed || !this._btn.active) return;
         const online = conn !== null;
         const devs = Object.values(conn?.connections || {});
         if (online && devs.length > 0) this._paused = devs.every((d) => Boolean(d?.paused));
@@ -187,7 +207,8 @@ export class SyncthingIndicator {
         const sum = stc.summarize_syncthing_state(online, conn, err, this._config?.folders, comp, xfer);
         this._btn.set_summary(sum);
         this._sync_spin_animation(Boolean(sum.syncing));
-        this._schedule_poll(sum.syncing ? 3000 : (online ? 10000 : 30000));
+        const delay = this._btn.is_hidden ? 60000 : (sum.syncing ? 3000 : (online ? 10000 : 30000));
+        this._schedule_poll(delay);
     }
     _rebuild_menu(menu) {
         if (!menu || this._destroyed) return;
@@ -218,13 +239,10 @@ export class SyncthingIndicator {
                     this._schedule_poll(1200);
                 }
             }),
+            on_reset_cert: () => {
+                this._settings?.set_syncthing_cert_pin('');
+                this._schedule_poll(200);
+            },
         });
-    }
-
-    destroy() {
-        if (this._destroyed) return;
-        this._destroyed = true;
-        this._btn.destroy();
-        this._settings = this._extension = this._session = this._config = null;
     }
 }

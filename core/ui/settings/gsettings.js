@@ -202,34 +202,31 @@ export class ExtensionSettings {
     }
 
     reset_defaults() {
-        this.ext.delay();
-        try {
-            this.set_tray_pos('right');
-            this.set_tray_order(1);
-            this.set_compact_mode(true);
-            this.set_icon_size(0);
-            this.set_icon_opacity(255);
-            this.set_icon_saturation(0.0);
-            this.set_icon_brightness(0.0);
-            this.set_icon_contrast(0.0);
-            this.set_legacy_tray_enabled(true);
-            this.set_middle_click_action('secondary-activate');
-            this.set_scroll_enabled(true);
-            this.set_show_settings_in_menu(true);
-            this.set_show_tooltips(true);
-            this.set_show_attention_badge(true);
-            this.set_show_syncthing_indicator(false);
-            this.set_show_sysupdate_indicator(false);
-            this.set_show_tailscale_indicator(false);
-            this.set_show_podman_indicator(false);
-            this.set_show_systemd_indicator(false);
-            this.set_show_caffeine_indicator(false);
-            this.set_show_tile_in_tray(false);
-            this.set_watched_systemd_units(DEFAULT_WATCHED_UNITS); this.set_hidden_apps([]);
-            this.set_attention_color_rgba(DEFAULT_ATTENTION_COLOR);
-        } finally {
-            this.ext.apply();
-        }
+        this.set_tray_pos('right');
+        this.set_tray_order(1);
+        this.set_compact_mode(true);
+        this.set_icon_size(0);
+        this.set_icon_opacity(255);
+        this.set_icon_saturation(0.0);
+        this.set_icon_brightness(0.0);
+        this.set_icon_contrast(0.0);
+        this.set_legacy_tray_enabled(true);
+        this.set_middle_click_action('secondary-activate');
+        this.set_scroll_enabled(true);
+        this.set_show_settings_in_menu(true);
+        this.set_show_tooltips(true);
+        this.set_show_attention_badge(true);
+        this.set_show_syncthing_indicator(false);
+        this.set_syncthing_cert_pin('');
+        this.set_show_sysupdate_indicator(false);
+        this.set_show_tailscale_indicator(false);
+        this.set_show_podman_indicator(false);
+        this.set_show_systemd_indicator(false);
+        this.set_show_caffeine_indicator(false);
+        this.set_show_tile_in_tray(false);
+        this.set_watched_systemd_units(DEFAULT_WATCHED_UNITS);
+        this.set_hidden_apps([]);
+        this.set_attention_color_rgba(DEFAULT_ATTENTION_COLOR);
     }
 
     destroy() {

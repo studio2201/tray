@@ -5,7 +5,7 @@ import GLib from 'gi://GLib';
 import Gio from 'gi://Gio';
 import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-import { drawer_expands_right, resolve_panel_box_name } from '../../core/ui/icon_style.js';
+import { drawer_expands_right, is_drawer_key_hidden, resolve_panel_box_name } from '../../core/ui/icon_style.js';
 import { ExtensionSettings } from '../../core/ui/settings/gsettings.js';
 import { CaffeineIndicator, SystemdMonitorIndicator } from '../ui/services/systemd_caffeine.js';
 import { TileTrayAdapter, PodmanIndicator } from '../ui/services/podman_indicator.js';
@@ -33,24 +33,23 @@ export class TrayWatcher {
         this.extension = extension;
         this.ext_settings = extension.getSettings();
         this.settings = new ExtensionSettings(this.ext_settings);
-        this._signals = [];
-        this._items = new Map();
-        this._owner_keys = new Map();
-        this._services = [];
-        this._current_style = this._current_theme = null;
-        this._loading_theme = false;
+        this._signals = []; this._items = new Map(); this._owner_keys = new Map(); this._services = [];
+        this._current_style = this._current_theme = null; this._loading_theme = false;
         this.load_theme();
         const ctx = St.ThemeContext.get_for_stage(global.stage);
         this._scale_factor = ctx.scale_factor || 1;
         this._signals.push([ctx, ctx.connect('changed', () => {
             if (this._loading_theme) return;
             const theme = ctx.get_theme();
+            const theme_changed = theme !== this._current_theme;
             const loaded = this._current_style && theme?.get_custom_stylesheets().some((f) => f.equal(this._current_style));
             if (loaded) this._current_theme = theme;
             else this.load_theme();
-            clear_icon_path_cache();
             const next_scale = ctx.scale_factor || 1;
-            if (next_scale !== this._scale_factor) this._scale_factor = next_scale;
+            const scale_changed = next_scale !== this._scale_factor;
+            if (scale_changed) this._scale_factor = next_scale;
+            if (!theme_changed && !scale_changed) return;
+            clear_icon_path_cache();
             this._refresh_all_icons();
         })]);
         this.tooltip = new TrayTooltip(this.settings);
@@ -61,14 +60,11 @@ export class TrayWatcher {
             on_state_changed: () => [this.drawer?.sync(), this.drawer?.queue_spacer_sync()],
         };
         this._services = SERVICE_SPECS.map(([key, Cls]) => ({ key, indicator: new Cls(this.settings, this.extension, opts) }));
-        this.legacy_tray = new LegacyTray(this.settings, this.extension);
+        this.legacy_tray = new LegacyTray(this.settings, this.extension, () => this._relayout_icons());
         this.bus = new WatcherBus((b, p, o) => this._register_item(b, p, o), () => Array.from(this._items.keys()));
-        this.bus.export_service();
-        this._bind_settings();
+        this.bus.export_service(); this._bind_settings();
         for (const s of this._services) s.indicator.sync_enabled();
-        this.legacy_tray.sync_enabled();
-        this._relayout_icons();
-        this.bus.scan_existing_items();
+        this.legacy_tray.sync_enabled(); this._relayout_icons(); this.bus.scan_existing_items();
     }
     _set_theme(load) {
         if (this._loading_theme) return;
@@ -96,41 +92,50 @@ export class TrayWatcher {
     load_theme() { this._set_theme(true); }
     unload_theme() { this._set_theme(false); }
     _drawer_items() {
-        const items = Array.from(this._items.values(), ({ proxy, icon }) => ({
-            status: proxy.status, drawer_key: icon.get_drawer_key(),
-            id: proxy.id, title: proxy.title, bus_name: proxy.bus_name,
-        }));
+        const items = [];
+        for (const { proxy, icon } of this._items.values()) {
+            if (!proxy._has_loaded) continue;
+            items.push({ status: proxy.status, drawer_key: icon.get_drawer_key(),
+                id: proxy.id, title: proxy.title, bus_name: proxy.bus_name });
+        }
         for (const s of this._services) if (s.indicator.active) items.push(s.indicator.get_drawer_item());
         return items;
     }
     _on_item_updated(key) {
         const entry = this._items.get(key);
         if (!entry) return;
+        const next_key = entry.icon.get_drawer_key();
+        const next_hidden = is_drawer_key_hidden(next_key, this.settings.hidden_apps());
+        const moved = next_key !== entry.drawer_key || next_hidden !== entry.is_hidden;
+        [entry.drawer_key, entry.is_hidden] = [next_key, next_hidden];
         entry.icon.sync_from_proxy();
-        this.drawer?.sync();
-        this.drawer?.queue_spacer_sync();
+        if (moved) this._relayout_icons();
+        else [this.drawer?.sync(), this.drawer?.queue_spacer_sync()];
     }
     _sync_drawer_icons(refresh_menus = false, animate = false) {
         if (animate) {
             this.tooltip?.hide();
             const pairs = Array.from(this._items.values(), (e) => [e.icon, e.icon.should_be_visible()]);
             for (const { indicator: ind } of this._services) {
-                if (ind.active && ind.button_actor) pairs.push([ind.button_actor, ind.button_actor.should_be_visible()]);
+                if (!ind.active) continue;
+                if (ind.button_actor) pairs.push([ind.button_actor, ind.button_actor.should_be_visible()]);
+                ind.notify_visibility?.();
             }
             this.drawer?.sync();
-            this.drawer?.animate_items(pairs, drawer_expands_right(this.settings.tray_pos()));
+            this.drawer?.animate_items(pairs, drawer_expands_right(this.settings.tray_pos()),
+                () => this._sync_drawer_icons(false, false));
             return;
         }
+        const hidden_apps = this.settings.hidden_apps();
         for (const entry of this._items.values()) {
+            entry.drawer_key = entry.icon.get_drawer_key();
+            entry.is_hidden = is_drawer_key_hidden(entry.drawer_key, hidden_apps);
             entry.icon.sync_visibility();
             if (refresh_menus) entry.icon._sync_dbus_menu();
         }
         for (const s of this._services) s.indicator.sync_visibility();
         if (refresh_menus) this._relayout_icons();
-        else {
-            this.drawer?.sync();
-            this.drawer?.sync_center_spacer();
-        }
+        else [this.drawer?.sync(), this.drawer?.sync_center_spacer()];
     }
     _register_item(bus_name, obj_path, owner = null) {
         const key = `${bus_name}${obj_path}`;
@@ -175,7 +180,9 @@ export class TrayWatcher {
             },
             () => this._unregister_item(key),
         );
-        this._items.set(key, { proxy, icon, watch_id, owner_key });
+        const drawer_key = icon.get_drawer_key();
+        const is_hidden = is_drawer_key_hidden(drawer_key, this.settings.hidden_apps());
+        this._items.set(key, { proxy, icon, watch_id, owner_key, drawer_key, is_hidden });
         if (owner_key) this._owner_keys.set(owner_key, key);
         this._relayout_icons();
         this.bus?.emit_signal('StatusNotifierItemRegistered', new GLib.Variant('(s)', [key]));
@@ -194,14 +201,11 @@ export class TrayWatcher {
         this.bus?.emit_signal('StatusNotifierItemUnregistered', new GLib.Variant('(s)', [key]));
         this.bus?.emit_items_changed();
     }
-    _each_icon(icon_fn, legacy_fn, sync_drawer = false) {
+    _each_icon(icon_fn, legacy_fn, sync_drawer = false, svc_fn = icon_fn) {
         for (const entry of this._items.values()) entry.icon[icon_fn]();
-        for (const s of this._services) s.indicator[icon_fn]?.();
+        for (const s of this._services) s.indicator[svc_fn]?.();
         if (legacy_fn) this.legacy_tray?.[legacy_fn]();
-        if (sync_drawer) {
-            this.drawer?.sync();
-            this.drawer?.queue_spacer_sync();
-        }
+        if (sync_drawer) [this.drawer?.sync(), this.drawer?.queue_spacer_sync()];
     }
     _bind_settings() {
         const st = this.ext_settings;
@@ -222,7 +226,7 @@ export class TrayWatcher {
         bind_keys(['hidden-apps'], () => this._sync_drawer_icons(true));
     }
     _relayout_icons() {
-        this.tooltip?.hide();
+        this.tooltip?.hide(); this.drawer?.stop_animation(true);
         const pos_key = this.settings.tray_pos();
         const target = Main.panel[`_${resolve_panel_box_name(pos_key)}Box`];
         const ord = this.settings.tray_order();
@@ -235,21 +239,18 @@ export class TrayWatcher {
         this.legacy_tray?.relayout_icons(idx);
         this.drawer?.queue_spacer_sync();
     }
-    _refresh_all_icons() { this._each_icon('sync_from_proxy', 'refresh_style', true); }
+    _refresh_all_icons() { this._each_icon('sync_from_proxy', 'refresh_style', true, 'apply_visual_style'); }
     destroy() {
         for (const [obj, sig] of this._signals) disconnect_signal(obj, sig);
         this._signals.length = 0;
-        this.bus?.destroy();
-        this.bus = null;
+        this.bus?.destroy(); this.bus = null;
         for (const key of Array.from(this._items.keys())) this._unregister_item(key);
         this._owner_keys.clear();
         for (const s of this._services) s.indicator.destroy();
         this._services.length = 0;
         for (const mod of [this.drawer, this.tooltip, this.legacy_tray]) mod?.destroy();
         this.drawer = this.tooltip = this.legacy_tray = null;
-        clear_icon_path_cache();
-        this.unload_theme();
-        this.settings?.destroy();
-        this.settings = this.ext_settings = null;
+        clear_icon_path_cache(); this.unload_theme();
+        this.settings?.destroy(); this.settings = this.ext_settings = null;
     }
 }

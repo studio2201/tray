@@ -1,19 +1,23 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Embedded D-Bus XML introspection spec, SNI service address parser, and ARGB32-to-RGBA helpers.
 
-// GJS does not expose Gio.dbus_is_name()/dbus_is_object_path(), so validate with the
-// D-Bus specification regexes (well-known names need a dot, unique names start with ':').
-const DBUS_ELEMENT = '[A-Za-z0-9_]';
-const DBUS_WELL_KNOWN_RX = new RegExp(`^[A-Za-z_-]([A-Za-z0-9_-]*\\.)+[A-Za-z0-9_-]+$`);
-const DBUS_UNIQUE_RX = new RegExp(`^:(${DBUS_ELEMENT}+\\.)*${DBUS_ELEMENT}+$`);
-const DBUS_OBJECT_PATH_RX = new RegExp(`^/(${DBUS_ELEMENT}+/)*(${DBUS_ELEMENT}+)?$`);
+import GLib from 'gi://GLib';
+import Gio from 'gi://Gio';
+
+const DBUS_WELL_KNOWN_RX = /^[A-Za-z_-][A-Za-z0-9_-]*(\.[A-Za-z_-][A-Za-z0-9_-]*)+$/;
+const DBUS_UNIQUE_RX = /^:[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)+$/;
+const DBUS_OBJECT_PATH_RX = /^\/(?:[A-Za-z0-9_]+(?:\/[A-Za-z0-9_]+)*)?$/;
 
 export function is_valid_dbus_name(name) {
-    return typeof name === 'string' && (DBUS_WELL_KNOWN_RX.test(name) || DBUS_UNIQUE_RX.test(name));
+    if (typeof name !== 'string' || !name || name.length > 255) return false;
+    if (typeof Gio.dbus_is_name === 'function') return Gio.dbus_is_name(name);
+    return DBUS_WELL_KNOWN_RX.test(name) || DBUS_UNIQUE_RX.test(name);
 }
 
 export function is_valid_dbus_object_path(path) {
-    return typeof path === 'string' && DBUS_OBJECT_PATH_RX.test(path);
+    if (typeof path !== 'string' || !path) return false;
+    if (typeof GLib.Variant?.is_object_path === 'function') return GLib.Variant.is_object_path(path);
+    return DBUS_OBJECT_PATH_RX.test(path);
 }
 
 const watcher_iface = (name) => `<interface name="${name}">

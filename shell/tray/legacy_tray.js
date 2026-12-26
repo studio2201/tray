@@ -15,9 +15,10 @@ import {
 import { append_prefs_menu_item, disconnect_signal } from './menu_builder.js';
 
 export class LegacyTray {
-    constructor(settings, extension) {
+    constructor(settings, extension, on_changed = null) {
         this.settings = settings;
         this.extension = extension;
+        this._on_changed = on_changed;
         this.tray_manager = null;
         this._signals = [];
         this._buttons = new Map();
@@ -124,6 +125,7 @@ export class LegacyTray {
             Main.panel.addToStatusArea(role, btn, order, pos);
             entry.destroy_id = tray_icon.connect('destroy', () => this._on_icon_removed(tray_icon));
             this._buttons.set(tray_icon, entry);
+            this._on_changed?.();
         } catch (err) {
             console.warn('[tray] Legacy tray addToStatusArea failed:', role, err);
             disconnect_signal(btn, evt_id);
@@ -172,7 +174,7 @@ export class LegacyTray {
         else entry.btn.remove_style_class_name('tray-indicator-compact');
     }
 
-    _on_icon_removed(tray_icon) {
+    _on_icon_removed(tray_icon, notify = true) {
         const entry = this._buttons.get(tray_icon);
         if (!entry) return;
         this._buttons.delete(tray_icon);
@@ -185,6 +187,7 @@ export class LegacyTray {
         } catch (err) {
             console.debug('[tray] Legacy tray button destroy failed:', err);
         }
+        if (notify) this._on_changed?.();
     }
 
     refresh_style() {
@@ -230,7 +233,7 @@ export class LegacyTray {
     }
 
     disable() {
-        for (const icon of Array.from(this._buttons.keys())) this._on_icon_removed(icon);
+        for (const icon of Array.from(this._buttons.keys())) this._on_icon_removed(icon, false);
         if (this.tray_manager !== null) {
             for (const id of this._signals) disconnect_signal(this.tray_manager, id);
             this._signals.length = 0;
@@ -245,7 +248,6 @@ export class LegacyTray {
 
     destroy() {
         this.disable();
-        this.settings = null;
-        this.extension = null;
+        this.settings = this.extension = this._on_changed = null;
     }
 }

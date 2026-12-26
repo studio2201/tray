@@ -17,8 +17,16 @@ function concat_chunks(chunks) {
     return out;
 }
 
-function decode_chunked_body(raw_body) {
-    const bytes = ENCODER.encode(raw_body);
+function find_header_sep(bytes) {
+    for (let i = 0; i + 1 < bytes.length; i += 1) {
+        if (i + 3 < bytes.length && bytes[i] === 13 && bytes[i + 1] === 10 &&
+            bytes[i + 2] === 13 && bytes[i + 3] === 10) return [i, 4];
+        if (bytes[i] === 10 && bytes[i + 1] === 10) return [i, 2];
+    }
+    return [-1, 0];
+}
+
+function decode_chunked_bytes(bytes) {
     const chunks = [];
     let pos = 0;
     while (pos < bytes.length) {
@@ -35,11 +43,7 @@ function decode_chunked_body(raw_body) {
         if (pos < bytes.length && bytes[pos] === 13) pos += 1;
         if (pos < bytes.length && bytes[pos] === 10) pos += 1;
     }
-    return DECODER.decode(concat_chunks(chunks));
-}
-
-export function decode_chunks_utf8(chunks) {
-    return DECODER.decode(concat_chunks(chunks));
+    return concat_chunks(chunks);
 }
 
 export function build_http_request(method, req_path, host, body_json) {
@@ -54,16 +58,15 @@ export function build_http_request(method, req_path, host, body_json) {
     return ENCODER.encode(`${hdrs.join('\r\n')}\r\n\r\n${payload}`);
 }
 
-export function decode_http_response(raw_text) {
-    if (typeof raw_text !== 'string' || !raw_text) return { status: 0, body: '' };
-    let sep = raw_text.indexOf('\r\n\r\n');
-    let sep_len = 4;
-    if (sep < 0) {
-        sep = raw_text.indexOf('\n\n');
-        sep_len = 2;
-    }
-    const head = sep >= 0 ? raw_text.slice(0, sep) : raw_text;
-    const raw_body = sep >= 0 ? raw_text.slice(sep + sep_len) : '';
+export function decode_http_response(raw_input) {
+    let bytes = null;
+    if (typeof raw_input === 'string') bytes = ENCODER.encode(raw_input);
+    else if (Array.isArray(raw_input)) bytes = concat_chunks(raw_input);
+    else if (raw_input instanceof Uint8Array) bytes = raw_input;
+    if (!bytes || bytes.length === 0) return { status: 0, body: '' };
+    const [sep, sep_len] = find_header_sep(bytes);
+    const head = DECODER.decode(sep >= 0 ? bytes.subarray(0, sep) : bytes);
+    const raw_body = sep >= 0 ? bytes.subarray(sep + sep_len) : new Uint8Array(0);
     const lines = head.split(/\r?\n/);
     const status_match = (lines[0] || '').match(/^HTTP\/\d+(?:\.\d+)?\s+(\d{3})/i);
     if (!status_match) return { status: 0, body: '' };
@@ -75,7 +78,7 @@ export function decode_http_response(raw_text) {
         const val = line.slice(idx + 1).toLowerCase();
         return name === 'transfer-encoding' && val.includes('chunked');
     });
-    const body = chunked ? decode_chunked_body(raw_body) : raw_body;
+    const body = DECODER.decode(chunked ? decode_chunked_bytes(raw_body) : raw_body);
     return { status, body };
 }
 

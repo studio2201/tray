@@ -91,6 +91,9 @@ export function populate_syncthing_menu(menu, summary, config, handlers) {
         menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
         add(menu, 'Start Syncthing', () => handlers.on_systemd?.('StartUnit'));
     }
+    if (handlers.settings?.syncthing_cert_pin()) {
+        add(menu, 'Reset Pinned Certificate', () => handlers.on_reset_cert?.());
+    }
     append_tray_menu_items(menu, handlers.extension, handlers.settings, handlers.drawer_key, true);
 }
 
@@ -119,8 +122,10 @@ function append_submenu_node(target_menu, info, sub_nodes, count, depth, handler
     });
     let next_count = count + 1;
     if (sub_nodes.length === 0) {
+        sub_item.menu._tray_needs_load = true;
         sub_item.menu.addMenuItem(new PopupMenu.PopupMenuItem('Loading…', { reactive: false }));
     } else {
+        sub_item.menu._tray_needs_load = false;
         next_count = populate_menu_children(sub_item.menu, sub_nodes, next_count, depth + 1, handlers);
     }
     target_menu.addMenuItem(sub_item);
@@ -128,7 +133,8 @@ function append_submenu_node(target_menu, info, sub_nodes, count, depth, handler
 }
 
 function append_leaf_node(target_menu, item_id, label, props, count, on_activate) {
-    const icon_name = unpack_variant(props['icon-name'], '');
+    const raw_icon = unpack_variant(props['icon-name'], '');
+    const icon_name = typeof raw_icon === 'string' ? raw_icon.trim() : '';
     if (!label && !icon_name) return count;
 
     const enabled = unpack_variant(props.enabled, true) !== false;
@@ -180,7 +186,11 @@ export function populate_menu_children(target_menu, children_variants, start_cou
     let count = start_count;
     for (const child_v of children_variants) {
         if (count >= MAX_MENU_ITEMS) break;
-        count = append_menu_node(target_menu, child_v.unpack(), count, depth, handlers);
+        try {
+            count = append_menu_node(target_menu, child_v.unpack(), count, depth, handlers);
+        } catch (err) {
+            console.debug('[tray] DBusMenu child unpack failed:', err);
+        }
     }
     return count;
 }

@@ -5,11 +5,7 @@ import Clutter from 'gi://Clutter';
 import GLib from 'gi://GLib';
 import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-import {
-    clamp_tooltip_coords, format_tooltip_content, strip_html_tags,
-} from '../../core/ui/icon_style.js';
-
-export { clamp_tooltip_coords, format_tooltip_content, strip_html_tags };
+import { clamp_tooltip_coords, format_tooltip_content } from '../../core/ui/icon_style.js';
 
 const DWELL_DELAY_MS = 350;
 

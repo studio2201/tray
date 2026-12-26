@@ -90,16 +90,13 @@ function verify_page_rules_and_lint(js_files, dirs) {
     ];
     for (const file of js_files) check_js_file(file, legacy);
     for (const dir_path of dirs) {
-        const enumerator = Gio.File.new_for_path(dir_path).enumerate_children(
-            'standard::name', Gio.FileQueryInfoFlags.NONE, null,
-        );
+        const en = Gio.File.new_for_path(dir_path).enumerate_children('standard::name', Gio.FileQueryInfoFlags.NONE, null);
         const visible = [];
-        let info;
-        while ((info = enumerator.next_file(null)) !== null) {
+        for (let info; (info = en.next_file(null)) !== null;) {
             const name = info.get_name();
             if (!name.startsWith('.') && name !== 'dist' && name !== 'target') visible.push(name);
         }
-        enumerator.close(null);
+        en.close(null);
         assert(visible.length <= 8,
             `Directory density violation: ${dir_path} has ${visible.length} visible entries (max 8)`);
         for (const name of visible) {
@@ -147,7 +144,7 @@ function verify_boundaries_and_invariants() {
         'Derived from Ubuntu AppIndicator Support', 'org.kde.StatusNotifierWatcher',
         'org.freedesktop.StatusNotifierWatcher', '[tray] sni-refresh', '[tray] dbusmenu-reload',
         '"51"', '"settings-schema": "org.gnome.shell.extensions.tray"',
-        'name="tray-pos"', 'name="attention-color-rgba"', 'v1.13.1', '"name": "Studio 2201: Tray (System Tray)"',
+        'name="tray-pos"', 'name="attention-color-rgba"', 'v1.13.2', '"name": "Studio 2201: Tray (System Tray)"',
         'Sync Color Across Suite', 'sync_color_across_suite', 'BORDER_PRESETS',
         'this.unload_theme()', 'load_stylesheet(file)', 'Support &amp; Community',
         'NewMenu', 'NewIconThemePath', 'MAX_PATH_CACHE = 128', 'clear_icon_path_cache()',
@@ -174,8 +171,8 @@ function verify_tray_source_invariants() {
         'if (loaded) this._current_theme = theme;', 'this._owner_keys.delete(entry.owner_key)',
         'this._items.has(target_key)', 'new TrayTooltip', 'new TrayDrawer', 'this.tooltip?.hide()',
         'relayout_tray_containers('], 'watcher');
-    assert(!ext.includes('unload_theme') && !watcher.includes('has_key(') && gs.includes('this.ext.delay()') &&
-        gs.includes('this.ext.apply()') && watcher.indexOf('this.bus.destroy()') <
+    assert(!ext.includes('unload_theme') && !watcher.includes('has_key(') && !gs.includes('.delay(') &&
+        gs.includes("set_syncthing_cert_pin('')") && watcher.indexOf('this.bus.destroy()') <
         watcher.lastIndexOf('this._unregister_item(key)') && watcher.indexOf('this._scale_factor = next_scale') <
         watcher.indexOf('this._refresh_all_icons()') && watcher.indexOf('this._services = []') >= 0 &&
         watcher.indexOf('this._services = []') < watcher.indexOf('new TrayDrawer') &&
@@ -186,33 +183,43 @@ function verify_tray_source_invariants() {
         legacy.indexOf('this._buttons.keys()') < legacy.indexOf('unmanage_screen()'), 'legacy/panel');
     has(panel, ['_setOpenedSubMenu', 'track_open_submenu', '_onDestroy()', 'super._onDestroy()',
         'Gio.FileIcon) this._icon.gicon = null;', '_open_context_menu', 'apply_indicator_visuals(',
-        'get_drawer_key()', "startsWith(':')"], 'panel');
+        'get_drawer_key()', "startsWith(':')", 'proxy?._has_loaded', 'drawer?.animating'], 'panel');
     has(mb, ["'Loading…'", 'reactive: false', 'disconnect_signal', '_tray_alive = true', '_tray_alive = false',
-        'close_submenu_descendants(open_submenus, submenu, true)', 'Hide in Tray Drawer', 'Show on Top Bar'], 'mb');
+        '_tray_needs_load', 'close_submenu_descendants(open_submenus, submenu, true)',
+        'Hide in Tray Drawer', 'Show on Top Bar'], 'mb');
     const rebuild_body = dm.slice(dm.indexOf('rebuild_popup_menu() {'), dm.indexOf('destroy() {'));
-    has(dm, ['this._open_submenus.size > 0', 'this._menu_gen', 'this._layout_gen = 0;', 'depth + 1',
+    has(dm, ['this._open_submenus.size > 0', 'this._menu_gen', '_layout_gen: 0', '_last_revision: -1', 'depth + 1',
         'const gen = (this._layout_gen += 1);', 'if (gen !== this._layout_gen) return;', '!this.popup_menu?.isOpen',
         'this._dirty = true', 'GLib.Source.remove(this._reload_timer)', 'target_menu._tray_alive === false',
-        'sub_gen !== target_menu._tray_sub_gen'], 'dbus_menu');
+        'sub_gen !== target_menu._tray_sub_gen', '_tray_needs_load'], 'dbus_menu');
     assert(!rebuild_body.includes('_layout_gen') && dm.slice(dm.indexOf('destroy() {')).includes('this._layout_gen += 1;') &&
         !dm.includes('_track_submenu') && !dm.includes('DBusCallFlags.NONE') && !proxy.includes('DBusCallFlags.NONE'), 'dm');
-    has(res, ['GLib.file_test(cached_path', "prev_key === 'fallback'", 'PATH_CACHE.has(cache_key)',
-        "typeof cached === 'number'", 'found ?? icon_rev', 'ICON_THEME_GEN += 1;', '`named:${ICON_THEME_GEN}:',
-        'ICON_THEME.rescan_if_needed()', '!has_pixmaps(proxy, is_attn)', 'Boolean(proxy.icon_theme_path)',
-        'is_attn ? settings.attention_color_rgba()', 'tray-attention-dot'], 'res');
+    has(res, ['load_capped_file_icon(cached_path)', "prev_key === 'fallback'", 'PATH_CACHE.has(cache_key)',
+        'PATH_CACHE.set(cache_key, found)', 'ICON_THEME_GEN += 1;', '`named:${ICON_THEME_GEN}:',
+        'Uint32Array(b.buffer', 'standard::size,standard::type', "icon_name.includes('..')",
+        '!has_pixmaps(proxy, is_attn)', 'is_attn ? settings.attention_color_rgba()', 'tray-attention-dot'], 'res');
     assert(res.indexOf('prev_key ===') < res.indexOf('find_theme_file(proxy.') && !res.includes('set_bytes.length') &&
+        !res.includes('rescan_if_needed') && !res.includes('NOFOLLOW_SYMLINKS') &&
         res.indexOf('!has_pixmaps(proxy, is_attn)') < res.indexOf('has_themed_icon(wanted'), 'res order');
     has(tip, ['reactive: false', 'visible: false', '350', '[tray] tooltip-dwell', 'GLib.Source.remove',
         'scale_factor', '320 * scale', 'getWorkAreaForMonitor'], 'tip');
     has(drw, ['pan-start-symbolic', 'compute_drawer_state', 'tray-attention-dot', 'build_icon_inline_style',
         'update_for_actor', 'this._tooltip?.hide(this)', 'super._onDestroy()', 'sync_center_spacer',
-        'tray-center-spacer'], 'drw');
+        'tray-center-spacer', 'get animating()', 'get_first_child()', 'stop_animation('], 'drw');
+    const sp = read('shell/ui/settings/services_page.js');
     assert(!drw.includes('tray-drawer-dots.svg') && tp.includes('Show Hover Tooltips') && tp.includes('Restore') &&
-        ip.includes('Show Attention Dot Badge') &&
-        read('shell/ui/settings/services_page.js').includes('Show Caffeine Keep-Awake Indicator'), 'prefs');
-    assert(read('shell/ui/services/service_base.js').includes('this._opts.on_menu_open?.(btn.menu)'), 'srv menu');
-    has(read('shell/ui/services/sysupdate_indicator.js'), ['JobRemoved', 'Acquire', 'Install'], 'sysupdate');
-    has(read('shell/ui/services/podman_indicator.js'), ['statusArea?.tile', 'Hide in Tray Drawer'], 'tile_tray');
+        tp.includes('App Default Middle-Click (Default)') && tp.includes('Adw.ExpanderRow') &&
+        ip.includes('Attention Badge &amp; Color') && ip.includes('Color Effects (Advanced)') &&
+        sp.includes('Integrate Tile into Tray') && !sp.includes('Tray Tray') &&
+        !sp.includes('all disabled by default') && sp.includes('Show Caffeine Keep-Awake Indicator'), 'prefs');
+    const [sb, su, pod, st, sd] = ['service_base', 'sysupdate_indicator', 'podman_indicator', 'syncthing_indicator',
+        'systemd_caffeine'].map((n) => read(`shell/ui/services/${n}.js`));
+    assert(sb.includes('this._opts.on_menu_open?.(btn.menu') && sb.includes('interactive = false') &&
+        sb.includes('Gio.DBusCallFlags.NONE') && sb.includes('connect_finish(res)') &&
+        su.includes('if (cancel !== this._btn.cancel) return;') && st.includes('icon.mapped && icon.visible') &&
+        sd.includes('this._inhibit_gen !== expected_gen') && !pod.includes('btn._destroyed = true'), 'service regressions');
+    has(su, ['JobRemoved', 'Acquire', 'Install'], 'sysupdate');
+    has(pod, ['statusArea?.tile', 'Hide in Tray Drawer', '_skip_root_sock', 'stop_animation(true)'], 'tile_tray');
 }
 function verify_installed_layout() {
     const dist = GLib.build_filenamev([REPO_ROOT, 'dist']);

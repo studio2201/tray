@@ -102,7 +102,7 @@ class TrayPanelIcon extends PanelMenu.Button {
     }
 
     should_be_visible() {
-        return Boolean(this.proxy && this.settings && compute_icon_visibility(
+        return Boolean(this.proxy?._has_loaded && this.settings && compute_icon_visibility(
             this.proxy.status || 'Active', this.get_drawer_key(),
             this.settings.hidden_apps(), Boolean(this.drawer?.expanded),
         ));
@@ -111,6 +111,7 @@ class TrayPanelIcon extends PanelMenu.Button {
     sync_visibility() {
         if (!this.proxy || !this.settings) return;
         const next = this.should_be_visible();
+        if (this.drawer?.animating) return;
         set_drawer_actor_visible(this, next);
         if (!next) this.tooltip?.hide(this);
     }
@@ -120,8 +121,6 @@ class TrayPanelIcon extends PanelMenu.Button {
         const status = this.proxy.status || 'Active';
         this.sync_visibility();
         const is_attn = status === 'NeedsAttention';
-        if (is_attn) this.add_style_class_name('tray-indicator-attention');
-        else this.remove_style_class_name('tray-indicator-attention');
         this.accessible_name = this.proxy.tooltip_title || this.proxy.title || this.proxy.id || 'Tray Indicator';
         const lbl = this.proxy.label || '';
         this._label.text = lbl;

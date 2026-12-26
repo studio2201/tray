@@ -49,11 +49,32 @@ const SESSION_MGR = 'org.gnome.SessionManager';
 const SESSION_PATH = '/org/gnome/SessionManager';
 const INHIBIT_FLAGS = 12;
 
-export class SystemdMonitorIndicator {
+export class WrappedIndicator {
+    constructor(settings, extension) {
+        [this._settings, this._extension, this._destroyed] = [settings, extension, false];
+    }
+    get active() { return this._btn.active; }
+    get container() { return this._btn.container; }
+    get button_actor() { return this._btn.button_actor; }
+    get_drawer_key() { return this._btn.get_drawer_key(); }
+    sync_icon_size() { this._btn.sync_icon_size(); }
+    get_drawer_item() { return this._btn.get_drawer_item(); }
+    sync_enabled() { this._btn.sync_enabled(); }
+    sync_visibility(animate = false) { this._btn.sync_visibility(animate); }
+    notify_visibility(vis) { this._btn.notify_visibility(vis); }
+    apply_visual_style() { this._btn.apply_visual_style(); }
+    destroy() {
+        if (this._destroyed) return;
+        this._destroyed = true;
+        this._btn.destroy();
+        this._settings = this._extension = null;
+    }
+}
+
+export class SystemdMonitorIndicator extends WrappedIndicator {
     constructor(settings, extension, extras = {}) {
-        this._settings = settings;
-        this._extension = extension;
-        this._destroyed = false;
+        super(settings, extension);
+        this._poll_gen = 0;
         this._btn = new ServiceButton(settings, extension, {
             drawer_key: 'systemd',
             area_id: 'tray-systemd',
@@ -63,29 +84,27 @@ export class SystemdMonitorIndicator {
             default_summary: summarize_systemd_units([]),
             is_enabled: (s) => s.show_systemd_indicator(),
             on_init: () => this._poll(this._btn.cancel),
+            on_teardown: () => (this._poll_gen += 1),
+            on_visibility_changed: (vis) => { if (vis) this.refresh(); },
             on_middle_click: () => this.refresh(),
-            on_menu_open: (menu) => this._rebuild_menu(menu),
+            on_menu_open: (menu, opened) => {
+                this._rebuild_menu(menu);
+                if (opened) this.refresh();
+            },
         }, extras);
     }
 
-    get active() { return this._btn.active; }
-    get container() { return this._btn.container; }
-    get button_actor() { return this._btn.button_actor; }
-    get_drawer_key() { return this._btn.get_drawer_key(); }
-    sync_icon_size() { this._btn.sync_icon_size(); }
-    get_drawer_item() { return this._btn.get_drawer_item(); }
-    sync_enabled() { this._btn.sync_enabled(); }
-    sync_visibility(animate = false) { this._btn.sync_visibility(animate); }
-    apply_visual_style() { this._btn.apply_visual_style(); }
     refresh() { if (this._btn.active && this._btn.cancel) this._poll(this._btn.cancel); }
 
     async _poll(cancel) {
         if (!cancel || cancel.is_cancelled() || this._destroyed || !this._btn.active) return;
+        this._btn.cancel_poll();
+        const gen = (this._poll_gen += 1);
         const units = this._settings.watched_systemd_units();
         const entries = await Promise.all(units.map((u) => systemd_unit_state_async(u, cancel)));
-        if (cancel.is_cancelled() || this._destroyed || !this._btn.active) return;
+        if (gen !== this._poll_gen || cancel.is_cancelled() || this._destroyed || !this._btn.active) return;
         this._btn.set_summary(summarize_systemd_units(entries.filter(Boolean)));
-        this._btn.schedule_poll(15000, (c) => this._poll(c));
+        this._btn.schedule_poll(this._btn.is_hidden ? 60000 : 15000, (c) => this._poll(c));
     }
 
     _unit_action(entry, verb) {
@@ -114,23 +133,14 @@ export class SystemdMonitorIndicator {
         add_menu_item(menu, 'Refresh Units', () => this.refresh());
         append_tray_menu_items(menu, this._extension, this._settings, 'systemd', true);
     }
-
-    destroy() {
-        if (this._destroyed) return;
-        this._destroyed = true;
-        this._btn.destroy();
-        this._settings = this._extension = null;
-    }
 }
 
-export class CaffeineIndicator {
+export class CaffeineIndicator extends WrappedIndicator {
     constructor(settings, extension, extras = {}) {
-        this._settings = settings;
-        this._extension = extension;
+        super(settings, extension);
         this._awake = false;
         this._cookie = 0;
         this._inhibit_gen = 0;
-        this._destroyed = false;
         this._btn = new ServiceButton(settings, extension, {
             drawer_key: 'caffeine',
             area_id: 'tray-caffeine',
@@ -145,16 +155,6 @@ export class CaffeineIndicator {
             on_menu_open: (menu) => this._rebuild_menu(menu),
         }, extras);
     }
-
-    get active() { return this._btn.active; }
-    get container() { return this._btn.container; }
-    get button_actor() { return this._btn.button_actor; }
-    get_drawer_key() { return this._btn.get_drawer_key(); }
-    sync_icon_size() { this._btn.sync_icon_size(); }
-    get_drawer_item() { return this._btn.get_drawer_item(); }
-    sync_enabled() { this._btn.sync_enabled(); }
-    sync_visibility(animate = false) { this._btn.sync_visibility(animate); }
-    apply_visual_style() { this._btn.apply_visual_style(); }
 
     _make_summary(awake, timed = false) {
         if (!awake) return { needs_attention: false, title: 'Caffeine · Inactive', body: 'Click to keep system awake' };
@@ -211,11 +211,13 @@ export class CaffeineIndicator {
 
     async _awake_for_hour() {
         if (this._destroyed || !this._btn.active) return;
+        const expected_gen = this._awake ? this._inhibit_gen : this._inhibit_gen + 1;
         if (!this._awake) await this._toggle_awake();
-        if (!this._awake || this._destroyed || !this._btn.active) return;
+        if (!this._awake || this._inhibit_gen !== expected_gen || this._destroyed || !this._btn.active) return;
         this._btn.set_summary(this._make_summary(true, true));
         this._btn.schedule_poll(3600000, () => (this._awake ? this._toggle_awake() : null));
     }
+
     _rebuild_menu(menu) {
         if (!menu || this._destroyed) return;
         menu.removeAll();
@@ -224,32 +226,5 @@ export class CaffeineIndicator {
         add_menu_item(menu, this._awake ? 'Disable Caffeine' : 'Enable Caffeine', () => this._toggle_awake());
         add_menu_item(menu, 'Keep Awake (1 Hour)', () => this._awake_for_hour());
         append_tray_menu_items(menu, this._extension, this._settings, 'caffeine', true);
-    }
-
-    destroy() {
-        if (this._destroyed) return;
-        this._destroyed = true;
-        this._btn.destroy();
-        this._settings = this._extension = null;
-    }
-}
-export class WrappedIndicator {
-    constructor(settings, extension) {
-        [this._settings, this._extension, this._destroyed] = [settings, extension, false];
-    }
-    get active() { return this._btn.active; }
-    get container() { return this._btn.container; }
-    get button_actor() { return this._btn.button_actor; }
-    get_drawer_key() { return this._btn.get_drawer_key(); }
-    sync_icon_size() { this._btn.sync_icon_size(); }
-    get_drawer_item() { return this._btn.get_drawer_item(); }
-    sync_enabled() { this._btn.sync_enabled(); }
-    sync_visibility(animate = false) { this._btn.sync_visibility(animate); }
-    apply_visual_style() { this._btn.apply_visual_style(); }
-    destroy() {
-        if (this._destroyed) return;
-        this._destroyed = true;
-        this._btn.destroy();
-        this._settings = this._extension = null;
     }
 }

@@ -9,22 +9,21 @@ import * as sni_props from '../core/tray/sni_properties.js';
 import * as stc from '../core/tray/syncthing_client.js';
 import * as icon_style from '../core/ui/icon_style.js';
 import * as color from '../shell/ui/settings/color.js';
-import { DEFAULT_WATCHED_UNITS, ExtensionSettings, MIDDLE_CLICK_ACTIONS, TRAY_POSITIONS } from
-    '../core/ui/settings/gsettings.js';
+import { DEFAULT_WATCHED_UNITS, ExtensionSettings, MIDDLE_CLICK_ACTIONS, TRAY_POSITIONS }
+    from '../core/ui/settings/gsettings.js';
 import { BORDER_PRESETS, build_about_page } from '../shell/ui/settings/prefs_pages.js';
 import { ItemProxy } from '../shell/tray/item_proxy.js';
 import { WatcherBus } from '../shell/tray/watcher_bus.js';
 const REPO_ROOT = Gio.File.new_for_uri(import.meta.url).get_parent().get_parent().get_path();
 const SERVICE_PROPS = ['show_syncthing_indicator', 'show_sysupdate_indicator', 'show_tailscale_indicator',
-    'show_podman_indicator', 'show_systemd_indicator', 'show_caffeine_indicator',
-    'show_tile_in_tray'];
+    'show_podman_indicator', 'show_systemd_indicator', 'show_caffeine_indicator', 'show_tile_in_tray'];
 function assert(cond, msg) { if (!cond) throw new Error(`Verification failed: ${msg}`); }
 function rm_tree(path) {
     const f = Gio.File.new_for_path(path);
     if (!f.query_exists(null)) return;
     if (f.query_file_type(Gio.FileQueryInfoFlags.NONE, null) === Gio.FileType.DIRECTORY) {
         const en = f.enumerate_children('standard::name', Gio.FileQueryInfoFlags.NONE, null);
-        for (let info; (info = en.next_file(null)) !== null;) rm_tree(GLib.build_filenamev([path, info.get_name()]));
+        for (let i; (i = en.next_file(null)) !== null;) rm_tree(GLib.build_filenamev([path, i.get_name()]));
         en.close(null);
     }
     f.delete(null);
@@ -41,9 +40,8 @@ function build_settings(tmp_dir) {
     GLib.mkdir_with_parents(sdir, 0o755);
     cp(GLib.build_filenamev([tmp_dir, 'gschemas.compiled']), GLib.build_filenamev([sdir, 'gschemas.compiled']));
     const s = new ExtensionSettings(ext);
-    const synced = color.sync_color_across_suite('#6ad7e1', tmp_dir, mem);
-    assert(color.SUITE_COLOR_TARGETS.length === 5 && synced === 1 &&
-        s.attention_color_rgba() === 'rgba(106, 215, 225, 1)', 'sync');
+    const ok_sync = color.sync_color_across_suite('#6ad7e1', tmp_dir, mem) === 1;
+    assert(color.SUITE_COLOR_TARGETS.length === 5 && ok_sync && s.attention_color_rgba() === 'rgba(106, 215, 225, 1)', 'sync');
     s.reset_defaults();
     return { ext, s, mem };
 }
@@ -62,24 +60,28 @@ function verify_settings_and_geometry(s, ext, tmp_dir, mem) {
     ext.set_uint('icon-size', 32);
     assert(s.icon_size() === 32 && s._cache.get('icon-size') === 32 && icon_style.resolve_panel_box_name('left') === 'left' &&
         icon_style.compute_effective_icon_size(0) === icon_style.DEFAULT_PANEL_ICON_SIZE &&
-        icon_style.compute_icon_opacity(999) === 255, 'clamps & cache');
+        icon_style.compute_icon_opacity(999) === 255 && icon_style.opacity_pct_to_uint(25) === 64 &&
+        icon_style.opacity_pct_to_uint(50) === 127 && icon_style.opacity_pct_to_uint(100) === 255 &&
+        icon_style.opacity_pct_to_uint(0) === 64 && icon_style.opacity_pct_to_uint(150) === 255 &&
+        icon_style.opacity_uint_to_pct(64) === 25 && icon_style.opacity_uint_to_pct(127) === 50 &&
+        icon_style.opacity_uint_to_pct(255) === 100 && icon_style.opacity_uint_to_pct(10) === 25 &&
+        icon_style.opacity_uint_to_pct(999) === 100 && Array.from({ length: 76 }, (_, i) => i + 25).every(
+            (p) => icon_style.opacity_uint_to_pct(icon_style.opacity_pct_to_uint(p)) === p), 'clamps & opacity pct');
     for (const p of SERVICE_PROPS) s[`set_${p}`](true);
     s.set_watched_systemd_units(['nginx', 'bad / unit', 'nginx.service', 'docker.socket']);
-    assert(SERVICE_PROPS.every((p) => s[p]()) &&
-        s.watched_systemd_units().join(',') === 'nginx.service,docker.socket', 'service toggles & watched units');
-    for (const [fn, a, b] of [['set_icon_saturation', 0.75], ['set_icon_brightness', -0.25],
-        ['set_icon_contrast', 0.5], ['set_show_tooltips', false], ['set_show_attention_badge', false],
-        ['set_app_hidden', '  Discord ', true], ['set_app_hidden', 'discord', true],
-        ['set_app_hidden', 'Steam', true]]) s[fn](a, b);
+    assert(SERVICE_PROPS.every((p) => s[p]()) && s.watched_systemd_units().join(',') === 'nginx.service,docker.socket', 'svc');
+    for (const [fn, a, b] of [['set_icon_saturation', 0.75], ['set_icon_brightness', -0.25], ['set_icon_contrast', 0.5],
+        ['set_show_tooltips', false], ['set_show_attention_badge', false], ['set_app_hidden', '  Discord ', true],
+        ['set_app_hidden', 'discord', true], ['set_app_hidden', 'Steam', true]]) s[fn](a, b);
     const fx = icon_style.compute_effect_params(s.icon_saturation(), s.icon_brightness(), s.icon_contrast());
     assert(fx.has_desaturate && fx.has_brightness_contrast && fx.desaturate === 0.75 && !s.show_tooltips() &&
         !s.show_attention_badge() && s.is_app_hidden('DISCORD') && s.hidden_apps().length === 2 &&
         icon_style.build_icon_inline_style(24) === 'icon-size: 24px;' && !icon_style.build_icon_inline_style(0) &&
         icon_style.build_icon_inline_style(0, true, 'rgba(46, 194, 126, 1)') === 'color: rgba(46, 194, 126, 1);', 'fx');
-    s.set_app_hidden('discord', false);
-    assert(!s.is_app_hidden('discord') && s.is_app_hidden('steam'), 'unhide app');
+    s.set_app_hidden('discord', false); s.set_syncthing_cert_pin('deadbeef');
+    assert(!s.is_app_hidden('discord') && s.is_app_hidden('steam') && s.syncthing_cert_pin() === 'deadbeef', 'unhide/pin');
     s.reset_defaults();
-    assert(s.tray_pos() === 'right' && SERVICE_PROPS.every((p) => !s[p]()) &&
+    assert(s.tray_pos() === 'right' && SERVICE_PROPS.every((p) => !s[p]()) && s.syncthing_cert_pin() === '' &&
         s.watched_systemd_units().join(',') === DEFAULT_WATCHED_UNITS.join(',') && s.show_tooltips() &&
         s.show_attention_badge() && s.hidden_apps().length === 0, 'reset defaults');
     const opened = color.SUITE_GEOMETRY_TARGETS.map(([uuid, sid, wk, rk]) => {
@@ -98,13 +100,13 @@ function verify_settings_and_geometry(s, ext, tmp_dir, mem) {
         opened.every(([gs, wk, rk]) => gs.get_uint(wk) === 10 && gs.get_int(rk) === 0), 'geometry sync');
 }
 function verify_dbus_and_sni_contracts() {
-    const p1 = dbus_specs.parse_sni_service('/org/ayatana/NotificationItem/steam', ':1.42');
-    const p2 = dbus_specs.parse_sni_service('org.kde.StatusNotifierItem-99-1', ':1.99');
+    const [p1, p2] = [dbus_specs.parse_sni_service('/org/ayatana/NotificationItem/steam', ':1.42'),
+        dbus_specs.parse_sni_service('org.kde.StatusNotifierItem-99-1', ':1.99')];
     const rgba = dbus_specs.argb32_to_rgba(new Uint8Array([128, 255, 10, 20, 255, 11, 22, 33, 0, 99, 88, 77]), 3);
     const best_px = dbus_specs.select_best_pixmap([[16, 16, new Uint8Array(1024)],
         [24, 24, new Uint8Array(2304)], [512, 512, new Uint8Array(512 * 512 * 4)]], 512);
-    const dm_dict = new GLib.Variant('a{sv}', {
-        label: new GLib.Variant('s', 'Settings'), enabled: new GLib.Variant('b', true) }).unpack();
+    const v = (t, x) => new GLib.Variant(t, x);
+    const dm_dict = v('a{sv}', { label: v('s', 'Settings'), enabled: v('b', true) }).unpack();
     assert(dbus_specs.WATCHER_XML.includes('org.kde.StatusNotifierWatcher') && p1.bus_name === ':1.42' &&
         dbus_specs.FDO_WATCHER_XML.includes('org.freedesktop.StatusNotifierWatcher') &&
         p1.obj_path === '/org/ayatana/NotificationItem/steam' && p2.obj_path === '/StatusNotifierItem' &&
@@ -112,11 +114,11 @@ function verify_dbus_and_sni_contracts() {
         best_px?.width === 512 && dbus_specs.unpack_variant(dm_dict.label, '') === 'Settings' &&
         dbus_specs.unpack_variant(dm_dict.enabled, false) && dbus_specs.strip_mnemonic_underscores('E_xit') === 'Exit' &&
         dbus_specs.is_valid_dbus_menu_path('/MenuBar') && !dbus_specs.is_valid_dbus_menu_path('/') &&
+        !dbus_specs.is_valid_dbus_object_path('/MenuBar/') && !dbus_specs.is_valid_dbus_object_path('/a/../b') &&
+        !dbus_specs.is_valid_dbus_name('org.1bad') && !dbus_specs.is_valid_dbus_name('a..b') &&
         dbus_specs.is_sni_scan_name('org.freedesktop.StatusNotifierItem-9-1') && !dbus_specs.is_sni_scan_name('org.example') &&
         icon_style.compute_scaled_icon_size(0, 2) === 32 && icon_style.compute_scaled_icon_size(20, 2) === 40, 'dbus specs');
-    const v = (t, x) => new GLib.Variant(t, x);
-    const px_v = v('a(iiay)', [[16, 16, new Uint8Array(1024)]]);
-    const st = sni_props.create_initial_item_state();
+    const [px_v, st] = [v('a(iiay)', [[16, 16, new Uint8Array(1024)]]), sni_props.create_initial_item_state()];
     const dict = v('a{sv}', { Id: v('s', 'nextcloud'), Title: v('s', 'Nextcloud'), Status: v('s', 'NeedsAttention'),
         IconName: v('s', 'nextcloud'), IconPixmap: px_v, Menu: v('o', '/MenuBar'), ItemIsMenu: v('b', true),
         XAyatanaLabel: v('s', '2'), ToolTip: v('(sa(iiay)ss)', ['icon', [], 'Sync', 'Det']) }).unpack();
@@ -129,8 +131,7 @@ function verify_dbus_and_sni_contracts() {
         ['XAyatanaNewLabel', v('(ss)', ['7', ''])]]) proxy._on_sni_signal(sn, sv);
     proxy._on_properties_changed(v('(sa{sv}as)', ['org.kde.StatusNotifierItem', { IconPixmap: px_v }, []]));
     assert(updates === 3 && proxy.status === 'NeedsAttention' && proxy.label === '7' && proxy._icon_rev === 1, 'proxy');
-    proxy.destroy();
-    assert(proxy.icon_pixmap.length === 0 && proxy._icon_pixmap_v === null, 'proxy destroy');
+    proxy.destroy(); assert(proxy.icon_pixmap.length === 0 && proxy._icon_pixmap_v === null, 'proxy destroy');
 }
 function verify_tooltip_and_services() {
     const c1 = icon_style.format_tooltip_content({ tooltip_title: '<b>Discord</b>', tooltip_body: '<span>2</span>' });
@@ -159,10 +160,15 @@ function verify_tooltip_and_services() {
         stc.extract_syncthing_total_bytes({ total: { inBytesTotal: 3, outBytesTotal: 4 } }) === 7 &&
         attn.body.includes('disk full') && stc.build_syncthing_url(cfg, '/scan') === 'https://127.0.0.1:8384/scan' &&
         stc.expand_home_path('~/Sync', '/home/a') === '/home/a/Sync' && !stc.parse_syncthing_config('<gui/>'), 'syncthing');
-    const [r1, r2] = ['HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n{"ok":true}',
-        'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nhi\r\n1\r\n!\r\n0\r\n\r\n'].map(sp.decode_http_response);
+    const enc = new TextEncoder();
+    const u8_chunked = new Uint8Array([...enc.encode('HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n1\r\n'),
+        0xc3, ...enc.encode('\r\n1\r\n'), 0xa9, ...enc.encode('\r\n0\r\n\r\n')]);
+    const [r1, r2, r3] = ['HTTP/1.0 200 OK\r\nContent-Type: application/json\r\n\r\n{"ok":true}',
+        'HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nhi\r\n1\r\n!\r\n0\r\n\r\n',
+        u8_chunked].map(sp.decode_http_response);
     const [su_up, su_ok] = [sp.summarize_sysupdate_state('47.0', '48.0', ['d']), sp.summarize_sysupdate_state('48.0', '', [])];
-    assert(r1.status === 200 && r1.body === '{"ok":true}' && r2.status === 200 && r2.body === 'hi!' && su_up.needs_attention &&
+    assert(r1.status === 200 && r1.body === '{"ok":true}' && r2.status === 200 && r2.body === 'hi!' &&
+        r3.status === 200 && r3.body === 'é' && su_up.needs_attention &&
         su_up.title.includes('48.0') && !su_ok.needs_attention && su_ok.title.includes('48.0'), 'http/su');
     const ts = sp.parse_tailscale_status({ BackendState: 'Running', CurrentTailnet: { Name: 'example.ts.net' },
         Self: { HostName: 'box', DNSName: 'box.ts.net.', TailscaleIPs: ['100.64.0.1'] },
@@ -177,6 +183,11 @@ function verify_tooltip_and_services() {
         ts_tip.body.includes('1/2 peers online') && pod.sock_up && pod.running === 1 && !pod_off.sock_up &&
         sp.normalize_unit_name(' nginx ') === 'nginx.service' && !sp.normalize_unit_name('a/b') &&
         !sd_ok.needs_attention && sd_bad.needs_attention && sd_bad.failed_count === 1, 'tailscale/podman/systemd');
+}
+function find_widget(w, pred) {
+    if (!w || pred(w)) return w || null;
+    for (let c = w.get_first_child?.(); c; c = c.get_next_sibling?.()) { const h = find_widget(c, pred); if (h) return h; }
+    return null;
 }
 function check_labels(w, Gtk, needle = '') {
     if (!w) return false;
@@ -200,46 +211,44 @@ async function verify_gtk_and_watcher(ext_settings, s, tmp_dir) {
     const mod = await import('../shell/tray/icon_resolver.js').catch(() => null);
     if (mod) {
         const p = { icon_name: 'tray-live-ic', attention_icon_name: '', icon_theme_path: tmp_dir,
-            icon_pixmap: [], attention_icon_pixmap: [], _icon_rev: 0 };
+            icon_pixmap: [], attention_icon_pixmap: [], _icon_rev: 0, _theme_path_rev: 0 };
         const r1 = mod.resolve_proxy_icon(p, 16, 1, false, '');
-        GLib.file_set_contents(GLib.build_filenamev([tmp_dir, 'tray-live-ic.png']), 'PNG');
+        GLib.file_set_contents(GLib.build_filenamev([tmp_dir, 'tray-live-ic.png']), 'PNG'); p._icon_rev = 1;
         assert(r1?.gicon instanceof Gio.ThemedIcon && !mod.resolve_proxy_icon(p, 16, 1, false, r1.key), 'neg cache');
-        p._icon_rev = 1;
-        mod.clear_icon_path_cache();
-        assert(mod.resolve_proxy_icon(p, 16, 1, false, r1.key)?.gicon instanceof Gio.FileIcon, 'rev');
+        p._theme_path_rev = 1;
+        assert(mod.resolve_proxy_icon(p, 16, 1, false, r1.key)?.gicon instanceof Gio.FileIcon, 'theme_rev');
     }
     const [Gtk, Adw] = await Promise.all(['gi://Gtk?version=4.0', 'gi://Adw?version=1']
         .map((u) => import(u).then((m) => m.default))).catch(() => [null, null]);
     if (!Gtk || !Adw || !Gtk.init_check()) return;
-    Adw.init();
-    const sigs = [];
+    Adw.init(); const sigs = [];
     const [{ build_tray_page }, { build_icons_page }, { build_services_page }] = await Promise.all([
         import('../shell/ui/settings/tray_page.js'), import('../shell/ui/settings/icons_page.js'),
         import('../shell/ui/settings/services_page.js')]);
     const roots = [build_about_page(), build_tray_page(ext_settings, s, sigs),
         build_icons_page(ext_settings, s, sigs), build_services_page(ext_settings, s, sigs)];
-    assert(roots[0].get_title() === 'About & Support' && roots[3].get_title() === 'Services', 'GTK4 pages');
+    assert(roots.map((r) => r.get_title()).join('|') === 'About & Support|Panel|Icons|Services', 'GTK4 tabs');
+    const attn = find_widget(roots[2], (w) => w instanceof Adw.ExpanderRow && w.title.includes('Attention Badge'));
+    const cert = find_widget(roots[3], (w) => w instanceof Adw.ActionRow && w.title.includes('Pinned TLS'));
+    const units = find_widget(roots[3], (w) => w instanceof Adw.PreferencesGroup && w.title === 'Watched Systemd Units');
+    assert(attn?.enable_expansion && !cert.visible && !units.visible, 'initial visibility');
+    s.set_show_attention_badge(false); s.set_show_systemd_indicator(true); s.set_syncthing_cert_pin('abcd');
+    assert(!attn.enable_expansion && !attn.expanded && cert.visible && units.visible, 'bound visibility');
+    s.set_syncthing_cert_pin(''); s.set_show_syncthing_indicator(true); assert(cert.visible, 'cert'); s.reset_defaults();
     const gres = '/usr/share/gnome-shell/org.gnome.Shell.Extensions.src.gresource';
     if (Gio.File.new_for_path(gres).query_exists(null)) try {
         Gio.resources_register(Gio.Resource.load(gres));
         const { default: TrayPreferences } = await import('../shell/prefs.js');
         const win = new Adw.PreferencesWindow();
-        Object.assign(Object.create(TrayPreferences.prototype),
-            { getSettings: () => ext_settings }).fillPreferencesWindow(win);
+        Object.assign(Object.create(TrayPreferences.prototype), { getSettings: () => ext_settings }).fillPreferencesWindow(win);
         roots.push(win);
     } catch (e) { if (!String(e).includes('Typelib file for namespace')) throw e; }
-    const s_labels = ['Show Syncthing Indicator', 'Watched Systemd Units'];
-    assert(s_labels.every((lbl) => check_labels(roots[3], Gtk, lbl)), 'Services labels missing');
-    for (const root of roots) check_labels(root, Gtk);
-    for (const [obj, sig] of sigs) obj.disconnect(sig);
+    assert(check_labels(roots[1], Gtk, 'Advanced') && check_labels(roots[2], Gtk, 'Attention Badge & Color') &&
+        ['Show Syncthing Indicator', 'Integrate Tile into Tray', 'Watched Systemd Units']
+            .every((lbl) => check_labels(roots[3], Gtk, lbl)), 'prefs labels');
+    for (const root of roots) check_labels(root, Gtk); for (const [obj, sig] of sigs) obj.disconnect(sig);
 }
-const tmp_dir = GLib.dir_make_tmp('tray-verify-XXXXXX');
-const { ext, s, mem } = build_settings(tmp_dir);
-verify_settings_and_geometry(s, ext, tmp_dir, mem);
-verify_dbus_and_sni_contracts();
-verify_tooltip_and_services();
-s.set_app_hidden('discord&co', true);
-await verify_gtk_and_watcher(ext, s, tmp_dir);
-s.destroy();
-rm_tree(tmp_dir);
+const tmp_dir = GLib.dir_make_tmp('tray-verify-XXXXXX'); const { ext, s, mem } = build_settings(tmp_dir);
+verify_settings_and_geometry(s, ext, tmp_dir, mem); verify_dbus_and_sni_contracts(); verify_tooltip_and_services();
+s.set_app_hidden('discord&co', true); await verify_gtk_and_watcher(ext, s, tmp_dir); s.destroy(); rm_tree(tmp_dir);
 print('OK: the headless behavioural suite passed.');

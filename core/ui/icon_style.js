@@ -27,6 +27,16 @@ export function compute_icon_opacity(opacity_setting) {
     return Math.max(64, Math.min(255, n));
 }
 
+export function opacity_pct_to_uint(pct) {
+    const n = Number.isFinite(Number(pct)) ? Number(pct) : 100;
+    return Math.max(64, Math.min(255, Math.round(n * 2.55)));
+}
+
+export function opacity_uint_to_pct(val) {
+    const n = Number.isFinite(Number(val)) ? Number(val) : 255;
+    return Math.max(25, Math.min(100, Math.round(n / 2.55)));
+}
+
 export function compute_effect_params(saturation, brightness, contrast) {
     const sat = Number.isFinite(Number(saturation))
         ? Math.max(0.0, Math.min(1.0, Number(saturation)))

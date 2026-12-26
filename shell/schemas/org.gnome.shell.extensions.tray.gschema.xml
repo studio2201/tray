@@ -7,6 +7,7 @@
       <description>Anchor position in the GNOME Shell top bar: 'right', 'center', or 'left'.</description>
     </key>
     <key name="tray-order" type="u">
+      <range min="0" max="10"/>
       <default>1</default>
       <summary>Order index within top bar box</summary>
       <description>Placement index (0–10) inside the selected top bar box.</description>
@@ -17,26 +18,31 @@
       <description>Reduces horizontal padding between Tray top-bar indicators.</description>
     </key>
     <key name="icon-size" type="u">
+      <range min="0" max="48"/>
       <default>0</default>
       <summary>Custom tray icon size override in pixels</summary>
       <description>0 uses automatic GNOME top-bar scaling; 16–48 overrides the icon size in pixels.</description>
     </key>
     <key name="icon-opacity" type="u">
+      <range min="64" max="255"/>
       <default>255</default>
       <summary>Tray icon opacity (64–255)</summary>
       <description>Alpha opacity applied to top-bar indicator icons (64–255).</description>
     </key>
     <key name="icon-saturation" type="d">
+      <range min="0.0" max="1.0"/>
       <default>0.0</default>
       <summary>Tray icon desaturation factor (0.0–1.0)</summary>
       <description>0.0 renders full color icons; 1.0 fully desaturates icons to monochrome.</description>
     </key>
     <key name="icon-brightness" type="d">
+      <range min="-1.0" max="1.0"/>
       <default>0.0</default>
       <summary>Tray icon brightness shift (-1.0–1.0)</summary>
       <description>Brightness adjustment applied via Clutter.BrightnessContrastEffect (-1.0 to 1.0).</description>
     </key>
     <key name="icon-contrast" type="d">
+      <range min="-1.0" max="1.0"/>
       <default>0.0</default>
       <summary>Tray icon contrast shift (-1.0–1.0)</summary>
       <description>Contrast adjustment applied via Clutter.BrightnessContrastEffect (-1.0 to 1.0).</description>
@@ -69,7 +75,7 @@
     <key name="hidden-apps" type="as">
       <default>[]</default>
       <summary>App IDs collapsed into the inline tray drawer</summary>
-      <description>Normalized application keys hidden from the main top bar into the expandable Tray tray drawer.</description>
+      <description>Normalized application keys hidden from the main top bar into the expandable Tray drawer.</description>
     </key>
     <key name="show-tooltips" type="b">
       <default>true</default>
@@ -118,8 +124,8 @@
     </key>
     <key name="show-tile-in-tray" type="b">
       <default>false</default>
-      <summary>Integrate Tile icon into Tray tray</summary>
-      <description>Adopts the Tile auto-tiler top-bar icon into Tray tray ordering, compact styling, and the inline drawer.</description>
+      <summary>Integrate Tile icon into Tray</summary>
+      <description>Adopts the Tile auto-tiler top-bar icon into Tray ordering, compact styling, and the inline drawer.</description>
     </key>
     <key name="watched-systemd-units" type="as">
       <default>['sshd.service', 'syncthing.service', 'tailscaled.service']</default>

@@ -65,10 +65,10 @@ gnome-extensions prefs tray@studio2201.github.io
 
 | Tab | Controls Included |
 | :--- | :--- |
-| **1. Tray & Panel** | Top Bar Position (`Right Box — Near Quick Settings`, `Center Box — Near Clock`, `Left Box — Near Activities`), Top Bar Order Index (`0–10`), Inline Tray Drawer hidden-item management & Reset Hidden Items, Hover Tooltips toggle, Compact Indicator Spacing toggle, Legacy XWayland System Tray (`Shell.TrayManager`) toggle, Middle-Click Action, Scroll Wheel Forwarding toggle, and **Reset to Tray Defaults**. |
-| **2. Services** | Individual opt-in switches (`off` by default) for **Syncthing**, **GNOME OS Updates & Sysexts**, **Tailscale VPN**, **Podman Containers**, **Systemd Service Monitor** (with custom unit list), **Caffeine Keep-Awake**, and **Integrate Tile into Tray Tray**. |
-| **3. Icons & Effects** | Icon Size Override (`0 = Auto`, `16–48 px`), Icon Opacity (`64–255`), Desaturation Toward Monochrome (`0–100%`), Icon Brightness Shift (`-100%` to `+100%`), Icon Contrast Shift (`-100%` to `+100%`), Attention Dot Badge toggle, Attention Accent Color picker, **Quick Color Presets**, and **Sync Color Across Suite**. |
-| **4. About & Support** | Release version (`v1.13.0`), `GPL-3.0-or-later` license & Ubuntu AppIndicator attribution, **Star Tray on GitHub**, **Tuition, Not Coffee — Help send my daughter to college**, **Project Website**, and **Report an Issue**. |
+| **1. Panel** | Top Bar Position (`Right Box — Near Quick Settings`, `Center Box — Near Clock`, `Left Box — Near Activities`), Compact Indicator Spacing, Middle-Click Action, Hover Tooltips, Scroll Wheel Forwarding, Hidden Apps (Tray Drawer) with Restore, collapsed **Advanced** (`Top Bar Order Index`, `Legacy XWayland System Tray`, `Show Settings in Tray Menus`), and **Reset to Defaults**. |
+| **2. Icons** | Icon Size Override (`0 = Auto`, `16–48 px`), Icon Opacity (`25%–100%`), collapsed **Color Effects (Advanced)** (`Desaturation`, `Brightness`, `Contrast`), and **Attention Badge & Color** (Attention Color picker, **Quick Color Presets**, **Sync Suite Color**). |
+| **3. Services** | Individual opt-in switches for **Syncthing** (with dynamic TLS pin row), **OS Updates (`sysupdate`)**, **Tailscale VPN**, **Podman Containers**, **Systemd Units Monitor** (with dynamic watched units group), **Caffeine Keep-Awake**, and **Integrate Tile into Tray**. |
+| **4. About & Support** | Release version (`v1.13.2`), `GPL-3.0-or-later` license & Ubuntu AppIndicator attribution, **Star Tray on GitHub**, **Tuition, Not Coffee — Help send my daughter to college**, **Project Website**, and **Report an Issue**. |
 
 ---
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Multi-tab GTK4 / Libadwaita preferences UI for Tray tray placement and icon effects.
+// Multi-tab GTK4 / Libadwaita preferences UI for Tray panel placement and icon effects.
 
 import { ExtensionPreferences } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 

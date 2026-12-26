@@ -8,6 +8,7 @@ import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import { summarize_sysupdate_state } from '../../../core/tray/service_parsers.js';
 import { append_tray_menu_items } from '../../tray/menu_builder.js';
 import { ServiceButton, add_menu_item, dbus_call_async } from './service_base.js';
+import { WrappedIndicator } from './systemd_caffeine.js';
 
 const SYSUPD_DEST = 'org.freedesktop.sysupdate1';
 const SYSUPD_MGR_PATH = '/org/freedesktop/sysupdate1';
@@ -18,11 +19,11 @@ const SYSUPD_JOB_IFACE = 'org.freedesktop.sysupdate1.Job';
 const DBUS_PROPS_IFACE = 'org.freedesktop.DBus.Properties';
 const POLL_MS = 30 * 60 * 1000;
 
-export class SysupdateIndicator {
+export class SysupdateIndicator extends WrappedIndicator {
     constructor(settings, extension, extras = {}) {
-        this._settings = settings;
-        this._extension = extension;
-        this._staged = this._busy = this._destroyed = false;
+        super(settings, extension);
+        this._staged = this._busy = false;
+        this._poll_gen = 0;
         this._status_text = this._active_job_path = '';
         this._status_item = null;
         this._job_subs = [];
@@ -41,22 +42,13 @@ export class SysupdateIndicator {
         }, extras);
     }
 
-    get active() { return this._btn.active; }
-    get container() { return this._btn.container; }
-    get button_actor() { return this._btn.button_actor; }
-    get_drawer_key() { return this._btn.get_drawer_key(); }
-    sync_icon_size() { this._btn.sync_icon_size(); }
-    get_drawer_item() { return this._btn.get_drawer_item(); }
-    sync_enabled() { this._btn.sync_enabled(); }
-    sync_visibility(animate = false) { this._btn.sync_visibility(animate); }
-    apply_visual_style() { this._btn.apply_visual_style(); }
-
     _clear_job_subs() {
         for (const id of this._job_subs) Gio.DBus.system.signal_unsubscribe(id);
         this._job_subs.length = 0;
     }
 
     _reset_job_state() {
+        this._poll_gen += 1;
         this._clear_job_subs();
         this._staged = this._busy = false;
         this._status_text = this._active_job_path = '';
@@ -70,11 +62,13 @@ export class SysupdateIndicator {
 
     async _poll(cancel, notify = false) {
         if (!cancel || cancel.is_cancelled() || this._destroyed || !this._btn.active) return null;
+        this._btn.cancel_poll();
+        const gen = (this._poll_gen += 1);
         const call = (m, p) => dbus_call_async(Gio.BusType.SYSTEM, SYSUPD_DEST, SYSUPD_PATH, SYSUPD_IFACE, m, p, cancel);
         const [[ver_r], [new_r], [feat_r]] = await Promise.all([
             call('GetVersion', null), call('CheckNew', null), call('ListFeatures', new GLib.Variant('(t)', [0])),
         ]);
-        if (cancel.is_cancelled() || this._destroyed || !this._btn.active) return null;
+        if (gen !== this._poll_gen || cancel.is_cancelled() || this._destroyed || !this._btn.active) return null;
         const host_ver = ver_r?.get_child_value(0)?.deep_unpack() ?? '';
         const new_ver = new_r?.get_child_value(0)?.deep_unpack() ?? '';
         const features = feat_r?.get_child_value(0)?.deep_unpack() ?? [];
@@ -106,7 +100,8 @@ export class SysupdateIndicator {
         );
         this._job_subs.push(rm_sub);
         const [res, err] = await dbus_call_async(
-            Gio.BusType.SYSTEM, SYSUPD_DEST, SYSUPD_PATH, SYSUPD_IFACE, method, new GLib.Variant('(st)', ['', 0]), cancel,
+            Gio.BusType.SYSTEM, SYSUPD_DEST, SYSUPD_PATH, SYSUPD_IFACE, method,
+            new GLib.Variant('(st)', ['', 0]), cancel, null, true,
         );
         if (err || cancel.is_cancelled() || this._destroyed || !res) {
             this._clear_job_subs();
@@ -177,6 +172,7 @@ export class SysupdateIndicator {
                 Main.notify('OS Updates', `OS update install failed (code ${inst.status}).`);
             }
         } finally {
+            if (cancel !== this._btn.cancel) return;
             this._clear_job_subs();
             this._active_job_path = '';
             this._busy = false;
@@ -188,7 +184,9 @@ export class SysupdateIndicator {
     _cancel_active_job() {
         const cancel = this._btn.cancel;
         if (!this._active_job_path || !cancel || cancel.is_cancelled() || this._destroyed) return;
-        dbus_call_async(Gio.BusType.SYSTEM, SYSUPD_DEST, this._active_job_path, SYSUPD_JOB_IFACE, 'Cancel', null, cancel);
+        dbus_call_async(
+            Gio.BusType.SYSTEM, SYSUPD_DEST, this._active_job_path, SYSUPD_JOB_IFACE, 'Cancel', null, cancel, null, true,
+        );
     }
 
     _reboot_now() {
@@ -197,7 +195,7 @@ export class SysupdateIndicator {
         dbus_call_async(
             Gio.BusType.SYSTEM, 'org.freedesktop.login1', '/org/freedesktop/login1',
             'org.freedesktop.login1.Manager', 'Reboot', new GLib.Variant('(b)', [true]), cancel,
-            (_r, err) => { if (err && !cancel.is_cancelled()) console.warn('[tray] Reboot failed:', err); },
+            (_r, err) => { if (err && !cancel.is_cancelled()) console.warn('[tray] Reboot failed:', err); }, true,
         );
     }
 
@@ -225,9 +223,7 @@ export class SysupdateIndicator {
 
     destroy() {
         if (this._destroyed) return;
-        this._destroyed = true;
         this._reset_job_state();
-        this._btn.destroy();
-        this._settings = this._extension = null;
+        super.destroy();
     }
 }

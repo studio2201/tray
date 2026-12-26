@@ -7,22 +7,12 @@ import { append_loading_menu_item, append_tray_menu_items, populate_menu_childre
 
 export class DBusMenuClient {
     constructor(bus_name, menu_path, popup_menu, extension, settings, drawer_key = '') {
-        this.bus_name = bus_name;
-        this.menu_path = menu_path;
-        this.popup_menu = popup_menu;
-        this.extension = extension;
-        this.settings = settings;
-        this.drawer_key = drawer_key;
-        this.cancellable = new Gio.Cancellable();
-        this._sub_ids = [];
-        this._reload_timer = 0;
-        this._last_layout = null;
-        this._open_submenus = new Set();
-        this._deferred_reload = false;
-        this._dirty = true;
-        this._menu_gen = 0;
-        this._layout_gen = 0;
-        this._destroyed = false;
+        Object.assign(this, {
+            bus_name, menu_path, popup_menu, extension, settings, drawer_key,
+            cancellable: new Gio.Cancellable(), _sub_ids: [], _reload_timer: 0, _last_layout: null,
+            _open_submenus: new Set(), _deferred_reload: false, _dirty: true,
+            _menu_gen: 0, _layout_gen: 0, _last_revision: -1, _destroyed: false,
+        });
         this._handlers = {
             on_activate: (id) => this.send_event(id, 'clicked'),
             on_submenu_state: (id, menu, open, depth) => this._handle_submenu_state(id, menu, open, depth),
@@ -34,13 +24,26 @@ export class DBusMenuClient {
 
     _subscribe_signals() {
         const conn = Gio.DBus.session;
-        for (const sig of ['LayoutUpdated', 'ItemsPropertiesUpdated']) {
-            const id = conn.signal_subscribe(
-                this.bus_name, 'com.canonical.dbusmenu', sig,
+        this._sub_ids.push(
+            conn.signal_subscribe(
+                this.bus_name, 'com.canonical.dbusmenu', 'LayoutUpdated',
+                this.menu_path, null, Gio.DBusSignalFlags.NONE,
+                (_c, _s, _o, _i, _sig, params) => this._on_layout_updated(params),
+            ),
+            conn.signal_subscribe(
+                this.bus_name, 'com.canonical.dbusmenu', 'ItemsPropertiesUpdated',
                 this.menu_path, null, Gio.DBusSignalFlags.NONE, () => this._schedule_reload(),
-            );
-            this._sub_ids.push(id);
-        }
+            ),
+        );
+    }
+
+    _on_layout_updated(params) {
+        let rev = null;
+        try {
+            if (params?.n_children?.() >= 1) rev = params.get_child_value(0).deep_unpack();
+        } catch (_e) { /* malformed signal: force reload */ }
+        if (typeof rev === 'number' && !this._dirty && this._last_revision >= 0 && rev <= this._last_revision) return;
+        this._schedule_reload();
     }
 
     _handle_submenu_state(item_id, sub_menu, is_open, depth = 0) {
@@ -93,7 +96,8 @@ export class DBusMenuClient {
                     console.debug('[tray] DBusMenu AboutToShow failed:', err);
                     need_update = item_id === 0;
                 }
-                const force_fetch = item_id === 0 && (this._dirty || !this._last_layout);
+                const force_fetch = (item_id === 0 && (this._dirty || !this._last_layout)) ||
+                    Boolean(target_menu?._tray_needs_load);
                 if (!need_update && !force_fetch) return;
                 if (item_id > 0 && target_menu) {
                     if (gen === this._menu_gen && target_menu.box && target_menu._tray_alive !== false) {
@@ -122,6 +126,7 @@ export class DBusMenuClient {
                 try {
                     const [, sub_layout] = conn.call_finish(res).unpack();
                     const [, , sub_children_v] = sub_layout.unpack();
+                    target_menu._tray_needs_load = false;
                     target_menu._tray_sub_gen += 1;
                     target_menu.removeAll();
                     populate_menu_children(target_menu, sub_children_v.unpack(), 0, depth + 1, this._handlers);
@@ -157,7 +162,9 @@ export class DBusMenuClient {
                 }
                 if (gen !== this._layout_gen) return;
                 try {
-                    const [, root_layout] = conn.call_finish(res).unpack();
+                    const [rev_v, root_layout] = conn.call_finish(res).unpack();
+                    const rev = rev_v?.deep_unpack?.();
+                    if (typeof rev === 'number') this._last_revision = rev;
                     this._last_layout = root_layout;
                     this.rebuild_popup_menu();
                 } catch (err) {
@@ -198,10 +205,12 @@ export class DBusMenuClient {
         let count = 0;
 
         if (this._last_layout) {
-            const [, , root_children_var] = this._last_layout.unpack();
-            count = populate_menu_children(
-                this.popup_menu, root_children_var.unpack(), 0, 0, this._handlers,
-            );
+            try {
+                const [, , root_children_var] = this._last_layout.unpack();
+                count = populate_menu_children(this.popup_menu, root_children_var.unpack(), 0, 0, this._handlers);
+            } catch (err) {
+                console.warn('[tray] DBusMenu layout unpack failed:', err);
+            }
         } else if (this._dirty) {
             append_loading_menu_item(this.popup_menu);
             count = 1;
@@ -231,10 +240,6 @@ export class DBusMenuClient {
         }
         this._sub_ids.length = 0;
         this._open_submenus.clear();
-        this._last_layout = null;
-        this._handlers = null;
-        this.popup_menu = null;
-        this.extension = null;
-        this.settings = null;
+        this._last_layout = this._handlers = this.popup_menu = this.extension = this.settings = null;
     }
 }

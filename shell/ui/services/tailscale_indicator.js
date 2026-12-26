@@ -25,26 +25,37 @@ export class TailscaleIndicator extends WrappedIndicator {
     constructor(settings, extension, extras = {}) {
         super(settings, extension);
         this._status = parse_tailscale_status(null);
+        this._poll_gen = 0;
         this._btn = new ServiceButton(settings, extension, {
             drawer_key: 'tailscale', area_id: 'tray-tailscale', title: 'Tailscale',
             icon_file: 'tray-tailscale-symbolic.svg', fallback_icon: 'network-vpn-symbolic',
             default_summary: { ...format_tailscale_tooltip(null), needs_attention: false },
             is_enabled: (s) => s.show_tailscale_indicator(),
             on_init: () => this._poll(this._btn.cancel),
-            on_teardown: () => (this._status = parse_tailscale_status(null)),
+            on_teardown: () => {
+                this._poll_gen += 1;
+                this._status = parse_tailscale_status(null);
+            },
+            on_visibility_changed: (vis) => { if (vis) this._poll(this._btn.cancel); },
             on_middle_click: () => copy_clipboard(this._status.self_ip),
-            on_menu_open: (menu) => this._rebuild_menu(menu),
+            on_menu_open: (menu, opened) => {
+                this._rebuild_menu(menu);
+                if (opened) this._poll(this._btn.cancel);
+            },
         }, extras);
     }
     async _poll(cancel) {
         if (!cancel || cancel.is_cancelled() || this._destroyed || !this._btn.active) return;
+        this._btn.cancel_poll();
+        const gen = (this._poll_gen += 1);
         const resp = await http_unix_async(TS_SOCKET, 'GET', '/localapi/v0/status', TS_HOST, null, cancel);
-        if (cancel.is_cancelled() || this._destroyed || !this._btn.active) return;
+        if (gen !== this._poll_gen || cancel.is_cancelled() || this._destroyed || !this._btn.active) return;
         const ok = resp && resp.status >= 200 && resp.status < 300;
         this._status = parse_tailscale_status(ok ? safe_json(resp.body) : null);
         const tip = format_tailscale_tooltip(this._status);
         this._btn.set_summary({ ...tip, needs_attention: this._status.state === 'NeedsLogin' });
-        this._btn.schedule_poll(this._status.connected ? 10000 : 30000, (c) => this._poll(c));
+        const delay = this._btn.is_hidden ? 60000 : (this._status.connected ? 10000 : 30000);
+        this._btn.schedule_poll(delay, (c) => this._poll(c));
     }
     async _toggle_running(want_running) {
         const cancel = this._btn.cancel;

@@ -9,25 +9,25 @@ import { make_switch_row } from './rows.js';
 
 const SERVICE_TOGGLES = Object.freeze([
     ['show-syncthing-indicator', 'show_syncthing_indicator', 'Show Syncthing Indicator',
-        'Display native Syncthing status, synced folders, and service control actions'],
+        'Sync status, folders, and service controls'],
     ['show-sysupdate-indicator', 'show_sysupdate_indicator', 'Show OS Updates Indicator (sysupdate)',
-        'Check systemd-sysupdated for OS updates, optional features, and staged reboots'],
+        'Check systemd-sysupdated for OS updates and staged reboots'],
     ['show-tailscale-indicator', 'show_tailscale_indicator', 'Show Tailscale VPN Indicator',
-        'Monitor tailscaled status, copy IPs, browse peers, and toggle VPN connection'],
+        'VPN status, peers, IP copy, and connect toggle'],
     ['show-podman-indicator', 'show_podman_indicator', 'Show Podman Containers Indicator',
-        'Monitor and start, stop, or restart rootless and system Podman containers'],
+        'Start, stop, or restart rootless and system containers'],
     ['show-systemd-indicator', 'show_systemd_indicator', 'Show Systemd Units Monitor',
-        'Watch selected user and system systemd units and control their state'],
+        'Watch and control selected user and system systemd units'],
     ['show-caffeine-indicator', 'show_caffeine_indicator', 'Show Caffeine Keep-Awake Indicator',
-        'One-click top-bar inhibitor to keep display and system awake'],
-    ['show-tile-in-tray', 'show_tile_in_tray', 'Integrate Tile into Tray Tray',
-        'Adopt the Tile auto-tiler top-bar icon into Tray layout, compact spacing, and drawer'],
+        'Keep display and system awake from the top bar'],
+    ['show-tile-in-tray', 'show_tile_in_tray', 'Integrate Tile into Tray',
+        'Adopt the Tile icon into Tray layout and drawer'],
 ]);
 
 function add_services_group(page, settings) {
     const group = new Adw.PreferencesGroup({
         title: 'Optional Native Service Indicators',
-        description: 'Zero-subprocess top-bar indicators for local Linux services (all disabled by default)',
+        description: 'Zero-subprocess top-bar indicators for local Linux services',
     });
     const switches = new Map();
     for (const [key, prop, title, subtitle] of SERVICE_TOGGLES) {
@@ -35,14 +35,29 @@ function add_services_group(page, settings) {
         group.add(row);
         switches.set(key, [prop, sw]);
     }
+    const cert_row = new Adw.ActionRow({ title: 'Syncthing Pinned TLS Certificate' });
+    const reset_btn = new Gtk.Button({ label: 'Reset Pin', valign: Gtk.Align.CENTER, css_classes: ['pill'] });
+    reset_btn.connect('clicked', () => settings.set_syncthing_cert_pin(''));
+    cert_row.add_suffix(reset_btn);
+    cert_row.activatable_widget = reset_btn;
+    const sync_cert = () => {
+        const pin = settings.syncthing_cert_pin();
+        cert_row.visible = settings.show_syncthing_indicator() || Boolean(pin);
+        cert_row.subtitle = pin
+            ? `Pinned SHA-256: ${GLib.markup_escape_text(pin.slice(0, 16), -1)}…`
+            : 'Not pinned yet';
+        reset_btn.sensitive = Boolean(pin);
+    };
+    sync_cert();
+    group.add(cert_row);
     page.add(group);
-    return switches;
+    return { switches, sync_cert };
 }
 
 function make_unit_row(unit, settings) {
     const row = new Adw.ActionRow({
         title: GLib.markup_escape_text(unit, -1),
-        subtitle: 'Monitored on user &amp; system systemd buses',
+        subtitle: 'User &amp; system systemd buses',
     });
     const rm_btn = new Gtk.Button({ label: 'Remove', valign: Gtk.Align.CENTER, css_classes: ['pill'] });
     rm_btn.connect('clicked', () => {
@@ -56,11 +71,11 @@ function make_unit_row(unit, settings) {
 function add_units_group(page, settings) {
     const group = new Adw.PreferencesGroup({
         title: 'Watched Systemd Units',
-        description: 'Units monitored by the Systemd Monitor indicator across user and system buses',
+        description: 'Units tracked by the Systemd Monitor indicator',
     });
     const add_row = new Adw.ActionRow({
         title: 'Add Systemd Unit',
-        subtitle: 'Enter a unit name (defaults to .service if omitted)',
+        subtitle: 'Defaults to .service if omitted',
     });
     const entry = new Gtk.Entry({
         placeholder_text: 'e.g. nginx.service', valign: Gtk.Align.CENTER, width_chars: 20,
@@ -100,29 +115,32 @@ function add_units_group(page, settings) {
             rows.push(row);
         }
     };
+    const sync_units_visibility = () => { group.visible = settings.show_systemd_indicator(); };
+    sync_units_visibility();
     rebuild_unit_rows();
     page.add(group);
-    return rebuild_unit_rows;
+    return { rebuild_unit_rows, sync_units_visibility };
 }
-
 
 export function build_services_page(ext_settings, settings, signals) {
     const page = new Adw.PreferencesPage({
         title: 'Services',
         icon_name: 'system-run-symbolic',
     });
-    const switches = add_services_group(page, settings);
-    const rebuild_units = add_units_group(page, settings);
+    const { switches, sync_cert } = add_services_group(page, settings);
+    const { rebuild_unit_rows, sync_units_visibility } = add_units_group(page, settings);
     const sync_services = () => {
         for (const [prop, sw] of switches.values()) {
             const val = settings[prop]();
             if (sw.active !== val) sw.active = val;
         }
-        rebuild_units();
+        sync_cert();
+        sync_units_visibility();
     };
     for (const [key] of SERVICE_TOGGLES) {
         signals.push([ext_settings, ext_settings.connect(`changed::${key}`, sync_services)]);
     }
-    signals.push([ext_settings, ext_settings.connect('changed::watched-systemd-units', sync_services)]);
+    signals.push([ext_settings, ext_settings.connect('changed::syncthing-cert-pin', sync_cert)]);
+    signals.push([ext_settings, ext_settings.connect('changed::watched-systemd-units', rebuild_unit_rows)]);
     return page;
 }

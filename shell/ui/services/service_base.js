@@ -6,7 +6,7 @@ import Gio from 'gi://Gio';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
-import { build_http_request, decode_chunks_utf8, decode_http_response } from '../../../core/tray/service_parsers.js';
+import { build_http_request, decode_http_response } from '../../../core/tray/service_parsers.js';
 import { compute_icon_visibility, resolve_panel_box_name } from '../../../core/ui/icon_style.js';
 import { apply_indicator_visuals, create_indicator_stack, set_drawer_actor_visible } from '../../tray/icon_resolver.js';
 import { disconnect_signal } from '../../tray/menu_builder.js';
@@ -18,23 +18,20 @@ export function add_menu_item(target, label, cb, reactive = true) {
     return item;
 }
 function read_stream_bytes_async(stream, cancel, chunks, total_bytes, done) {
-    if (cancel?.is_cancelled() || total_bytes >= MAX_UNIX_BYTES) return done(chunks);
+    if (cancel?.is_cancelled()) return done(null);
     return stream.read_bytes_async(8192, GLib.PRIORITY_DEFAULT, cancel, (_s, res) => {
         if (cancel?.is_cancelled()) return done(null);
         try {
             const bytes = stream.read_bytes_finish(res);
             if (!bytes || bytes.get_size() === 0) return done(chunks);
+            const next_total = total_bytes + bytes.get_size();
+            if (next_total > MAX_UNIX_BYTES) return done(null);
             chunks.push(bytes.get_data());
-            return read_stream_bytes_async(stream, cancel, chunks, total_bytes + bytes.get_size(), done);
+            return read_stream_bytes_async(stream, cancel, chunks, next_total, done);
         } catch (_err) {
             return done(null);
         }
     });
-}
-
-function try_or(fn, fallback = null) {
-    try { return fn(); }
-    catch (_err) { return fallback; }
 }
 function http_unix_promise(socket_path, method, req_path, host, body_json, cancel) {
     return new Promise((resolve) => {
@@ -42,20 +39,19 @@ function http_unix_promise(socket_path, method, req_path, host, body_json, cance
         const client = new Gio.SocketClient();
         client.set_timeout(5);
         client.connect_async(new Gio.UnixSocketAddress({ path: socket_path }), cancel, (_c, res) => {
-            if (cancel?.is_cancelled()) return resolve(null);
-            const conn = try_or(() => client.connect_finish(res));
-            if (!conn) return resolve(null);
-            const close = (val) => {
-                conn.close_async(GLib.PRIORITY_DEFAULT, null, null);
-                resolve(val);
-            };
+            let [conn, denied] = [null, false];
+            try { conn = client.connect_finish(res); }
+            catch (err) { denied = Boolean(err?.matches?.(Gio.IOErrorEnum, Gio.IOErrorEnum.PERMISSION_DENIED)); }
+            if (!conn) return resolve(denied ? { status: 0, body: '', denied: true } : null);
+            const close = (val) => { conn.close_async(GLib.PRIORITY_DEFAULT, null, null); resolve(val); };
+            if (cancel?.is_cancelled()) return close(null);
             const req = build_http_request(method, req_path, host, body_json);
             conn.get_output_stream().write_all_async(req, GLib.PRIORITY_DEFAULT, cancel, (out, wres) => {
-                if (cancel?.is_cancelled() || !try_or(() => out.write_all_finish(wres))) return close(null);
+                let ok = false;
+                try { ok = Boolean(out.write_all_finish(wres)); } catch (_e) { ok = false; }
+                if (cancel?.is_cancelled() || !ok) return close(null);
                 return read_stream_bytes_async(conn.get_input_stream(), cancel, [], 0, (chunks) => (
-                    !chunks || cancel?.is_cancelled()
-                        ? close(null)
-                        : close(decode_http_response(decode_chunks_utf8(chunks)))
+                    !chunks || cancel?.is_cancelled() ? close(null) : close(decode_http_response(chunks))
                 ));
             });
         });
@@ -66,11 +62,11 @@ export function http_unix_async(socket_path, method, req_path, host, body_json, 
     if (cb) promise.then(cb);
     return cb ? null : promise;
 }
-export function dbus_call_async(bus_type, dest, path, iface, method, params, cancel, cb) {
+export function dbus_call_async(bus_type, dest, path, iface, method, params, cancel, cb = null, interactive = false) {
     const promise = new Promise((resolve) => {
         if (cancel?.is_cancelled()) return resolve([null, null]);
         const conn = bus_type === Gio.BusType.SYSTEM ? Gio.DBus.system : Gio.DBus.session;
-        const flags = bus_type === Gio.BusType.SYSTEM
+        const flags = interactive && bus_type === Gio.BusType.SYSTEM
             ? Gio.DBusCallFlags.ALLOW_INTERACTIVE_AUTHORIZATION
             : Gio.DBusCallFlags.NONE;
         conn.call(dest, path, iface, method, params ?? null, null, flags, -1, cancel, (c, res) => {
@@ -82,11 +78,10 @@ export function dbus_call_async(bus_type, dest, path, iface, method, params, can
     if (cb) promise.then(([res, err]) => cb(res, err));
     return cb ? null : promise;
 }
-
 export function systemd_unit_action_async(is_system, unit, verb, cancel, cb) {
     const bus = is_system ? Gio.BusType.SYSTEM : Gio.BusType.SESSION;
     return dbus_call_async(bus, 'org.freedesktop.systemd1', '/org/freedesktop/systemd1',
-        'org.freedesktop.systemd1.Manager', verb, new GLib.Variant('(ss)', [unit, 'replace']), cancel, cb);
+        'org.freedesktop.systemd1.Manager', verb, new GLib.Variant('(ss)', [unit, 'replace']), cancel, cb, is_system);
 }
 export class ServiceButton {
     constructor(settings, extension, opts, extras = {}) {
@@ -96,7 +91,7 @@ export class ServiceButton {
             _on_state_changed: extras.on_state_changed ?? null, _destroyed: false,
             _fx_state: { desat: null, bc: null },
         });
-        this._button = this._icon = this._attn_dot = this._cancel = null;
+        this._button = this._icon = this._attn_dot = this._cancel = this._was_visible = null;
         this._poll_id = this._evt_id = this._menu_id = this._pressed_btn = 0;
     }
     get active() { return Boolean(this._button && !this._destroyed); }
@@ -105,6 +100,7 @@ export class ServiceButton {
     get icon_actor() { return this._icon; }
     get cancel() { return this._cancel; }
     get summary() { return this._summary; }
+    get is_hidden() { return !this.should_be_visible(); }
     get_drawer_key() { return this._opts.drawer_key; }
     sync_icon_size() { this.apply_visual_style(); }
     get_drawer_item() {
@@ -123,47 +119,37 @@ export class ServiceButton {
         btn.add_style_class_name('tray-indicator');
         const icon_file = Gio.File.new_for_path(`${this._extension.path}/icons/${this._opts.icon_file}`);
         const ui = create_indicator_stack(this._opts.fallback_icon, new Gio.FileIcon({ file: icon_file }));
-        this._icon = ui.icon;
-        this._attn_dot = ui.attn_dot;
-        btn.add_child(ui.box);
+        this._icon = ui.icon; this._attn_dot = ui.attn_dot; btn.add_child(ui.box);
         try {
-            const box = resolve_panel_box_name(this._settings.tray_pos());
-            Main.panel.addToStatusArea(this._opts.area_id, btn, this._settings.tray_order(), box);
+            Main.panel.addToStatusArea(this._opts.area_id, btn, this._settings.tray_order(),
+                resolve_panel_box_name(this._settings.tray_pos()));
         } catch (err) {
             console.warn(`[tray] ${this._opts.title} addToStatusArea failed:`, err);
-            btn.destroy();
-            this._icon = this._attn_dot = null;
+            btn.destroy(); this._icon = this._attn_dot = null;
             return;
         }
-        this._button = btn;
-        btn.should_be_visible = () => this.should_be_visible();
+        this._button = btn; btn.should_be_visible = () => this.should_be_visible();
         this._cancel = new Gio.Cancellable();
         this._evt_id = btn.connect('captured-event', (_a, ev) => this._on_button_event(ev));
         this._menu_id = btn.menu.connect('open-state-changed', (_m, open) => {
             if (!open) return;
             this._tooltip?.hide(this._button);
-            this._opts.on_menu_open?.(this._button.menu);
+            this._opts.on_menu_open?.(this._button.menu, true);
         });
-        this.apply_visual_style();
-        this.sync_visibility();
-        this._opts.on_menu_open?.(btn.menu);
-        this._opts.on_init?.();
+        this.apply_visual_style(); this.sync_visibility();
+        this._opts.on_menu_open?.(btn.menu, false); this._opts.on_init?.();
     }
     _teardown_runtime() {
-        this.cancel_poll();
-        this._opts.on_teardown?.();
-        this._cancel?.cancel();
+        this.cancel_poll(); this._opts.on_teardown?.(); this._cancel?.cancel();
         this._tooltip?.hide(this._button);
-        disconnect_signal(this._button, this._evt_id);
-        disconnect_signal(this._button?.menu, this._menu_id);
+        disconnect_signal(this._button, this._evt_id); disconnect_signal(this._button?.menu, this._menu_id);
         this._evt_id = this._menu_id = this._pressed_btn = 0;
         if (this._button) this._button._destroyed = true;
         for (const a of [this._button?.container, this._button]) a?.remove_all_transitions();
         this._button?.destroy();
-        this._button = this._icon = this._attn_dot = this._cancel = null;
+        this._button = this._icon = this._attn_dot = this._cancel = this._was_visible = null;
         this._fx_state = { desat: null, bc: null };
-        this._summary = this._opts.default_summary;
-        this._summary_sig = '';
+        this._summary = this._opts.default_summary; this._summary_sig = '';
     }
     _on_button_event(event) {
         const et = event.type();
@@ -206,9 +192,19 @@ export class ServiceButton {
         return compute_icon_visibility(st, this._opts.drawer_key,
             this._settings.hidden_apps(), Boolean(this._drawer?.expanded));
     }
+    notify_visibility(vis = this.should_be_visible()) {
+        if (this._destroyed || !this._button) return;
+        const next = Boolean(vis);
+        if (next === this._was_visible) return;
+        const prev = this._was_visible;
+        this._was_visible = next;
+        if (prev !== null) this._opts.on_visibility_changed?.(next);
+    }
     sync_visibility() {
         if (!this._button || !this._settings || this._destroyed) return;
         const next = this.should_be_visible();
+        this.notify_visibility(next);
+        if (this._drawer?.animating) return;
         const prev = Boolean(this._button.visible);
         set_drawer_actor_visible(this._button, next);
         if (!next) this._tooltip?.hide(this._button);
