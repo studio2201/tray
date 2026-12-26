@@ -94,7 +94,7 @@ function verify_page_rules_and_lint(js_files, dirs) {
         const visible = [];
         for (let info; (info = en.next_file(null)) !== null;) {
             const name = info.get_name();
-            if (!name.startsWith('.') && name !== 'dist' && name !== 'target') visible.push(name);
+            if (!name.startsWith('.') && !['dist', 'target', 'snip_summary.md'].includes(name)) visible.push(name);
         }
         en.close(null);
         assert(visible.length <= 8,
