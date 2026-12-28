@@ -22,6 +22,8 @@ const SERVICE_TOGGLES = Object.freeze([
         'Keep display and system awake from the top bar'],
     ['show-tile-in-tray', 'show_tile_in_tray', 'Integrate Tile into Tray',
         'Adopt the Tile icon into Tray layout and drawer'],
+    ['show-agent-in-tray', 'show_agent_in_tray', 'Integrate Agent into Tray',
+        'Adopt the OODA Agent icon into Tray layout and drawer'],
 ]);
 
 function add_services_group(page, settings) {

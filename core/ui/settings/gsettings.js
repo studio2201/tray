@@ -25,6 +25,7 @@ const BOOL_KEYS = Object.freeze([
     'show-systemd-indicator',
     'show-caffeine-indicator',
     'show-tile-in-tray',
+    'show-agent-in-tray',
 ]);
 
 const UINT_BOUNDS = Object.freeze({
@@ -224,6 +225,7 @@ export class ExtensionSettings {
         this.set_show_systemd_indicator(false);
         this.set_show_caffeine_indicator(false);
         this.set_show_tile_in_tray(false);
+        this.set_show_agent_in_tray(true);
         this.set_watched_systemd_units(DEFAULT_WATCHED_UNITS);
         this.set_hidden_apps([]);
         this.set_attention_color_rgba(DEFAULT_ATTENTION_COLOR);

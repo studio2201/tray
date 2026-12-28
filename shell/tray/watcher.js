@@ -8,7 +8,8 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import { drawer_expands_right, is_drawer_key_hidden, resolve_panel_box_name } from '../../core/ui/icon_style.js';
 import { ExtensionSettings } from '../../core/ui/settings/gsettings.js';
 import { CaffeineIndicator, SystemdMonitorIndicator } from '../ui/services/systemd_caffeine.js';
-import { TileTrayAdapter, PodmanIndicator } from '../ui/services/podman_indicator.js';
+import { TileTrayAdapter, AgentTrayAdapter } from '../ui/services/extension_adapter.js';
+import { PodmanIndicator } from '../ui/services/podman_indicator.js';
 import { SyncthingIndicator } from '../ui/services/syncthing_indicator.js';
 import { SysupdateIndicator } from '../ui/services/sysupdate_indicator.js';
 import { TailscaleIndicator } from '../ui/services/tailscale_indicator.js';
@@ -25,7 +26,7 @@ const SERVICE_SPECS = [
     ['show-syncthing-indicator', SyncthingIndicator], ['show-sysupdate-indicator', SysupdateIndicator],
     ['show-tailscale-indicator', TailscaleIndicator], ['show-podman-indicator', PodmanIndicator],
     ['show-systemd-indicator', SystemdMonitorIndicator], ['show-caffeine-indicator', CaffeineIndicator],
-    ['show-tile-in-tray', TileTrayAdapter],
+    ['show-tile-in-tray', TileTrayAdapter], ['show-agent-in-tray', AgentTrayAdapter],
 ];
 
 export class TrayWatcher {
@@ -196,8 +197,7 @@ export class TrayWatcher {
         if (entry.watch_id) Gio.bus_unwatch_name(entry.watch_id);
         entry.icon.destroy();
         entry.proxy.destroy();
-        this.drawer?.sync();
-        this.drawer?.queue_spacer_sync();
+        this.drawer?.sync(); this.drawer?.queue_spacer_sync();
         this.bus?.emit_signal('StatusNotifierItemUnregistered', new GLib.Variant('(s)', [key]));
         this.bus?.emit_items_changed();
     }

@@ -83,7 +83,7 @@ function check_js_file(file, legacy) {
 }
 
 function verify_page_rules_and_lint(js_files, dirs) {
-    assert(js_files.length <= 32, `Too many .js files: found ${js_files.length} (max 32)`);
+    assert(js_files.length <= 33, `Too many .js files: found ${js_files.length} (max 33)`);
     const legacy = [
         'imports.gi', 'imports.ui', 'imports.misc', 'ExtensionUtils',
         'Meta.LaterType', 'Clutter.Container', 'add_actor', 'remove_actor',
@@ -212,14 +212,14 @@ function verify_tray_source_invariants() {
         ip.includes('Attention Badge &amp; Color') && ip.includes('Color Effects (Advanced)') &&
         sp.includes('Integrate Tile into Tray') && !sp.includes('Tray Tray') &&
         !sp.includes('all disabled by default') && sp.includes('Show Caffeine Keep-Awake Indicator'), 'prefs');
-    const [sb, su, pod, st, sd] = ['service_base', 'sysupdate_indicator', 'podman_indicator', 'syncthing_indicator',
-        'systemd_caffeine'].map((n) => read(`shell/ui/services/${n}.js`));
+    const [sb, su, pod, ea, st, sd] = ['service_base', 'sysupdate_indicator', 'podman_indicator', 'extension_adapter',
+        'syncthing_indicator', 'systemd_caffeine'].map((n) => read(`shell/ui/services/${n}.js`));
     assert(sb.includes('this._opts.on_menu_open?.(btn.menu') && sb.includes('interactive = false') &&
         sb.includes('Gio.DBusCallFlags.NONE') && sb.includes('connect_finish(res)') &&
         su.includes('if (cancel !== this._btn.cancel) return;') && st.includes('icon.mapped && icon.visible') &&
-        sd.includes('this._inhibit_gen !== expected_gen') && !pod.includes('btn._destroyed = true'), 'service regressions');
-    has(su, ['JobRemoved', 'Acquire', 'Install'], 'sysupdate');
-    has(pod, ['statusArea?.tile', 'Hide in Tray Drawer', '_skip_root_sock', 'stop_animation(true)'], 'tile_tray');
+        sd.includes('this._inhibit_gen !== expected_gen') && !ea.includes('btn._destroyed = true'), 'service regressions');
+    has(su, ['JobRemoved', 'Acquire', 'Install'], 'sysupdate'); has(pod, ['_skip_root_sock'], 'podman');
+    has(ea, ['statusArea?.[this._opts.area_id]', 'Hide in Tray Drawer', 'stop_animation(true)'], 'extension_adapter');
 }
 function verify_installed_layout() {
     const dist = GLib.build_filenamev([REPO_ROOT, 'dist']);

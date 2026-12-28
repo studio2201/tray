@@ -127,6 +127,11 @@
       <summary>Integrate Tile icon into Tray</summary>
       <description>Adopts the Tile auto-tiler top-bar icon into Tray ordering, compact styling, and the inline drawer.</description>
     </key>
+    <key name="show-agent-in-tray" type="b">
+      <default>true</default>
+      <summary>Integrate Agent into Tray</summary>
+      <description>Adopt the OODA Agent top-bar icon into the Tray layout and collapsible drawer.</description>
+    </key>
     <key name="watched-systemd-units" type="as">
       <default>['sshd.service', 'syncthing.service', 'tailscaled.service']</default>
       <summary>Watched systemd units for the unit monitor</summary>
